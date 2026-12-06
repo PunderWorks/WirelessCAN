@@ -22,6 +22,8 @@ changing the hardware, and add to it rather than re-deciding something already s
   started yet.
 - `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
   once routing has started).
+- `ci/` — the Cargo-locked Stackup CLI (`ci/stackup/`), the PCB sync check and the KiCad
+  installer the workflow uses.
 - `manifest.kdl` — pins the Stackup parts library (`stackup-eda/library`) by commit.
 
 ## Hardware design (Stackup)
@@ -39,6 +41,10 @@ The electrical design is Stackup KDL, not KiCad schematics (there are none). Har
 - SMD parts are assembled by JLCPCB; through-hole connectors and headers are hand-soldered. Give
   every hand-soldered part `hand=#true` in `board.kdl`, so the sync excludes it from the position
   files and the assembly BOM. Don't set those attributes by hand.
+- CI (`.github/workflows/ci.yml`) runs the Cargo-locked Stackup check (`ci/stackup/`, CLI
+  0.3.0) and the PCB sync check (`ci/check_pcb_sync.py`, against the Stackup v0.3.0 KiCad
+  plugin) on changes to `PCB/`, `ci/` or `manifest.kdl`. The only required check on `main`
+  should be `CI Result`; add any new job to its `needs` list.
 - Export the purchasing BOM with
   `stackup bom PCB/stackup/board.kdl --locked -o wirelesscan-bom.csv`. Keep `value=`
   human-readable; put exact purchasing choices in `manufacturer=`, `mpn=` and distributor fields.
