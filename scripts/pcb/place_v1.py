@@ -40,7 +40,7 @@ PLACEMENT = {
     "C3": (30.7, 9.5, 90),   # LDO output
     # USB-C under the module, opening on the bottom edge.
     "J2": (40.0, 28.1, 0),
-    "U2": (40.0, 17.0, 0),   # USBLC6
+    "U2": (38.5, 17.0, 0),   # USBLC6
     "R3": (45.9, 13.2, 90),  # D+ 22 Ω, near the module
     "R4": (44.2, 13.2, 90),  # D- 22 Ω
     "R1": (46.6, 23.5, 90),  # CC1 5.1 kΩ
@@ -60,6 +60,7 @@ PLACEMENT = {
     # Mechanical and BOM-only.
     "H1": (4.0, 14.5, 0),
     "H2": (28.5, 28.4, 0),
+    "H3": (44.5, 18.4, 0),
     "SH1": (22.0, 21.3, 90),  # outline only, drawn over J5
 }
 

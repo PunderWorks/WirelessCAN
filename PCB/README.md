@@ -24,7 +24,7 @@ Commit the synced PCB with the KDL.
 
 | Area | Requirement |
 |---|---|
-| Size | As small as possible. Two M3 mounting holes. |
+| Size | As small as possible. Three M3 mounting holes, spread for support. |
 | MCU | ESP32-C3-MINI-1-H4X module (ESP32-C3, 4 MB flash, PCB antenna) on the board, placed by JLCPCB. |
 | CAN | The C3's built-in TWAI controller, classic CAN 2.0 only. PunderWorks CAN standard (reference designs DroidPowerSense v1, DroidCANBridge): two 3-pin JST-XH connectors (daisy-chain in/out), pinout `1 CAN_GND, 2 CANL, 3 CANH`, printed on the silkscreen. CAN_GND to board GND through a PTC. Jumper-selectable 120 Ω termination. No power on the CAN connector. |
 | Power | 5 V in on a through-hole WAGO terminal, with reverse-polarity protection. No passthrough. USB VBUS may be present at the same time, so the WAGO and USB inputs each feed the board through a diode and neither back-feeds the other. |
@@ -110,7 +110,8 @@ ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
 
 `scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, two layers, module top-right with
 its antenna hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the
-bottom edge, and GND pours on both layers. Routing is not done. Once routing starts, move
+bottom edge, three M3 holes (left edge, bottom edge, and right edge beside the USB-C, which
+takes the cable force), and GND pours on both layers. Routing is not done. Once routing starts, move
 parts in KiCad; don't rerun the script.
 
 For routing:

@@ -158,9 +158,10 @@ design wirelesscan {
         manufacturer=XFCN mpn="PZ254V-11-02P" lcsc=C492401 hand=#true value="TERM"
     circuit can_xcvr.CANH R_TERM J_TERM can_xcvr.CANL
 
-    // M3 mounting holes, unplated.
+    // M3 mounting holes, unplated: three in a triangle (left, bottom, right beside the USB-C).
     place mounting-hole H1 package=m3 footprint="MountingHole:MountingHole_3.2mm_M3"
     place mounting-hole H2 package=m3 footprint="MountingHole:MountingHole_3.2mm_M3"
+    place mounting-hole H3 package=m3 footprint="MountingHole:MountingHole_3.2mm_M3"
 
     // ── Ground ───────────────────────────────────────────────────────────────────────────
     circuit ldo.out.gnd J_PWR.2 usb.GND usb.SHIELD U_ESD.GND F_CAN_GND.2 name="GND"
