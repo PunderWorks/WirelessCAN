@@ -96,33 +96,37 @@ ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
   time-out, which the TCAN334G has: a firmware fault holding CAN_TX low would block the bus until
   reset. The TCAN334G is a drop-in swap of the transceiver block if that matters more than cost.
 - **CAN on IO6/IO7.** No strap role, no pull at reset, and not the USB or UART0 pins.
-- **Antenna over the board with a copper keep-out, not overhanging the edge.** Espressif's
-  first choice is the antenna outside the board (HWDG §1.4.7). Overhanging parts complicate
-  JLCPCB's panel rails, so the antenna sits at the top edge with no copper on either layer from
-  x = 28 mm to the right edge, top 5.8 mm. Revisit if range testing disappoints.
+- **Antenna hanging off the board edge (2026-12-06).** Espressif's recommended placement
+  (HWDG §1.4.7): the board's top edge is the module's antenna/pad boundary (footprint y = -2.9,
+  datasheet Figure 10-1), so the whole 5.4 mm PCB antenna is clear of the board. That leaves the
+  module's top row of pads 0.3 mm from the edge, inside the board-wide 0.5 mm copper-to-edge
+  rule; `WirelessCAN.kicad_dru` allows 0.25 mm for the module's pads only. JLCPCB's minimum is
+  0.2 mm from a routed edge. The overhang means this edge can't be V-scored, and JLCPCB's
+  assembly panel needs its rails on the other sides or clear of the antenna.
 - **10 µF as 25 V 0805 (CL21A106KAYNNNE).** A 10 V 0603 loses roughly half its capacitance at
   5 V DC bias, which would defeat the ≥ 10 µF Espressif asks for at the power entrance.
 
 ## Layout
 
 `scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, two layers, module top-right with
-its antenna on the top edge, WAGO on the left edge, CAN connectors and USB-C on the bottom edge,
-GND pours on both layers and the antenna rule area. Routing is not done. Once routing starts, move
+its antenna hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the
+bottom edge, and GND pours on both layers. Routing is not done. Once routing starts, move
 parts in KiCad; don't rerun the script.
 
 For routing:
 
 - Keep the GND plane continuous under the module and stitch both pours with vias, densely along
-  the edge of the antenna keep-out. The module's corner and thermal pads (49-53) show as starved
-  thermals until stitched.
+  the top edge beside the module (HWDG §1.4.7 asks for ground copper and dense ground vias near
+  the antenna). The module's top corner pads (50, 51) show as starved thermals until stitched.
 - USB D+/D- as a pair, short, no vias if possible, over unbroken GND (HWDG §1.4.8). A 90 Ω
   differential pair isn't practical on 1.6 mm two-layer; keep the run short instead.
 - VSYS and +3V3 at the Power net class width (0.5 mm). C5 and C4 as close to module pin 3 as
   possible.
 - CANH/CANL routed together.
 
-DRC with no routing: 0 courtyard or clearance errors, 7 starved thermals (above), and silkscreen
-warnings from the auto-placed reference designators.
+DRC with no routing: 0 courtyard, clearance or edge-clearance errors, 6 starved thermals (the
+module's corner pads and the USB-C ground pads, until stitched), and silkscreen warnings from the
+auto-placed reference designators.
 
 ## Open
 

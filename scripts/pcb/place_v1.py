@@ -1,13 +1,12 @@
-"""Initial placement, outline, antenna keep-out and ground pours for WirelessCAN.kicad_pcb.
+"""Initial placement, outline and ground pours for WirelessCAN.kicad_pcb.
 
 Run with KiCad's bundled Python, with the board closed in KiCad:
 
     /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3 \
         scripts/pcb/place_v1.py PCB/WirelessCAN.kicad_pcb
 
-It sets every footprint's position and rotation, replaces the board outline, the antenna rule
-area, the GND pours and the silkscreen labels it owns, and refills the zones. It does not route.
-Coordinates are millimetres from the board's top-left corner. This is the one-time starting
+It sets every footprint's position and rotation, replaces the board outline, the GND pours and
+the silkscreen labels it owns, and refills the zones. It does not route. Coordinates are millimetres from the board's top-left corner. This is the one-time starting
 layout; once routing starts, move parts in KiCad rather than rerunning this.
 """
 
@@ -21,14 +20,16 @@ W, H = 48.0, 32.0
 
 # ref: (x, y, rotation degrees). Front side unless noted.
 PLACEMENT = {
-    # Module, top-right, antenna along the top edge (body y 0.3-16.9).
-    "U3": (40.8, 8.6, 0),
+    # Module, top-right. The top edge is the module's antenna/pad boundary (footprint
+    # y = -2.9, datasheet Figure 10-1), so the whole 5.4 mm PCB antenna hangs off the board
+    # (ESP32-C3 HWDG §1.4.7). Body y -5.4 to 11.2.
+    "U3": (40.8, 2.9, 0),
     # Module supply, EN and strap parts, left of the module.
-    "C5": (32.6, 8.0, 90),   # 100 nF at the 3V3 pin
-    "C4": (32.6, 11.6, 90),  # 10 µF module bulk
-    "R5": (30.6, 13.3, 90),  # EN pull-up
-    "C6": (32.6, 15.0, 90),  # EN delay
-    "R8": (28.6, 13.3, 90),  # IO2 pull-up
+    "C5": (32.6, 2.6, 90),   # 100 nF at the 3V3 pin
+    "C4": (32.6, 6.0, 90),   # 10 µF module bulk
+    "R5": (30.6, 5.6, 90),   # EN pull-up
+    "C6": (32.6, 9.4, 90),   # EN delay
+    "R8": (28.6, 5.6, 90),   # IO2 pull-up
     # 5 V input, OR diodes and LDO.
     "J1": (6.0, 4.0, -90),   # WAGO, wire entry on the left edge
     "D1": (19.5, 4.0, 180),  # anode toward J1, cathode toward VSYS
@@ -39,15 +40,15 @@ PLACEMENT = {
     "C3": (30.7, 9.5, 90),   # LDO output
     # USB-C under the module, opening on the bottom edge.
     "J2": (40.0, 28.1, 0),
-    "U2": (40.0, 20.6, 0),   # USBLC6
-    "R3": (45.9, 18.7, 90),  # D+ 22 Ω, near the module
-    "R4": (44.2, 18.7, 90),  # D- 22 Ω
+    "U2": (40.0, 17.0, 0),   # USBLC6
+    "R3": (45.9, 13.2, 90),  # D+ 22 Ω, near the module
+    "R4": (44.2, 13.2, 90),  # D- 22 Ω
     "R1": (46.6, 23.5, 90),  # CC1 5.1 kΩ
     "R2": (46.6, 26.7, 90),  # CC2 5.1 kΩ
     # Boot strap and button.
-    "R6": (35.4, 19.4, 90),  # IO9 pull-up
-    "R7": (37.0, 19.4, 90),  # IO8 pull-up
-    "SW1": (30.6, 20.3, 0),
+    "R6": (38.6, 13.4, 90),  # IO9 pull-up
+    "R7": (40.2, 13.4, 90),  # IO8 pull-up
+    "SW1": (32.0, 15.8, 0),
     # CAN, bottom-left, connectors on the bottom edge.
     "U4": (14.0, 21.0, 0),
     "C7": (8.6, 21.6, 90),
@@ -62,11 +63,6 @@ PLACEMENT = {
     "SH1": (22.0, 21.3, 90),  # outline only, drawn over J5
 }
 
-# Antenna keep-out: no copper of any kind on either layer under or beside the PCB antenna
-# (ESP32-C3 HWDG §1.4.7). The module body starts 0.3 mm below the top edge; its antenna area is
-# the top 5.4 mm, and its first pads start at y = 6.0.
-KEEPOUT = (28.0, 0.0, 48.0, 5.8)
-
 LOGO = ("PunderWorks_Logo_10mm", 20.0, 13.0)  # back silkscreen
 
 # (text, x, y, size mm, layer)
@@ -79,7 +75,7 @@ LABELS = [
     ("H", 20.0, 24.6, 1.0, "F.SilkS"),
     ("CAN", 11.75, 24.6, 1.0, "F.SilkS"),
     ("TERM", 23.3, 18.4, 1.0, "F.SilkS"),
-    ("BOOT", 30.6, 16.9, 1.0, "F.SilkS"),
+    ("BOOT", 32.0, 19.6, 1.0, "F.SilkS"),
     ("WirelessCAN", 14.0, 12.6, 1.2, "F.SilkS"),
     ("v1.0", 14.0, 14.8, 1.0, "F.SilkS"),
     ("+5V", 14.0, 4.0, 1.0, "B.SilkS"),
@@ -132,22 +128,6 @@ def main(path):
     edge.SetWidth(pcbnew.FromMM(0.05))
     board.Add(edge)
 
-    both = pcbnew.LSET()
-    both.AddLayer(pcbnew.F_Cu)
-    both.AddLayer(pcbnew.B_Cu)
-
-    keepout = pcbnew.ZONE(board)
-    keepout.SetIsRuleArea(True)
-    keepout.SetZoneName("antenna keep-out")
-    keepout.SetLayerSet(both)
-    keepout.SetDoNotAllowTracks(True)
-    keepout.SetDoNotAllowVias(True)
-    keepout.SetDoNotAllowPads(True)
-    keepout.SetDoNotAllowZoneFills(True)
-    keepout.SetDoNotAllowFootprints(False)
-    rect_outline(keepout, *KEEPOUT)
-    board.Add(keepout)
-
     gnd = board.FindNet("GND")
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         z = pcbnew.ZONE(board)
@@ -182,7 +162,7 @@ def main(path):
 
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(path, board)
-    print(f"placed {len(PLACEMENT)} footprints, outline {W} x {H} mm, 2 GND pours, 1 keep-out")
+    print(f"placed {len(PLACEMENT)} footprints, outline {W} x {H} mm, 2 GND pours")
 
 
 if __name__ == "__main__":

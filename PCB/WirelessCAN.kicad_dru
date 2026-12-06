@@ -1,0 +1,10 @@
+(version 1)
+
+# The board's top edge is the ESP32-C3-MINI-1's antenna/pad boundary, so the PCB antenna hangs
+# fully off the board (ESP32-C3 HWDG §1.4.7). That puts the module's top row of pads 0.3 mm from
+# the edge (pads end at footprint y = -2.6, boundary at -2.9; module datasheet Figure 10-1), inside
+# the board-wide 0.5 mm. JLCPCB's minimum copper clearance from a routed edge is 0.2 mm
+# (PCB capabilities, Outline ①). Only the module's pads get the exception.
+(rule "ESP32-C3 module pads at the antenna edge"
+    (condition "A.memberOfFootprint('U3')")
+    (constraint edge_clearance (min 0.25mm)))
