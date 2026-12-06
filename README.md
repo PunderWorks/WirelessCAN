@@ -9,12 +9,14 @@ The idea follows Greg Hulette's
 [Wireless Communication Board (WCB)](https://github.com/greghulette/Wireless_Communication_Board-WCB),
 which bridges serial devices over ESP-NOW. This board does the same job for CAN.
 
-- **MCU:** ESP32-family module with Wi-Fi (for ESP-NOW) and the built-in TWAI (CAN 2.0) controller
-- **CAN:** on-board transceiver, daisy-chain connectors and a jumper for the 120 Ω termination
+- **MCU:** ESP32-C3-MINI-1 module: Wi-Fi for ESP-NOW and the built-in TWAI (CAN 2.0) controller
+- **CAN:** SN65HVD230 transceiver, two JST-XH connectors for daisy-chaining and a jumper for the
+  120 Ω terminator
+- **Power:** 5 V on a WAGO terminal, or USB-C, which is also how it is flashed
 - **Firmware:** PlatformIO, in [`src/`](src/)
 
-Status: initial setup. The board's requirements and design decisions will be recorded in
-[PCB/README.md](PCB/README.md) as they are made.
+Status: circuit designed and parts placed; routing in progress. Requirements, design decisions
+and the GPIO table are in [PCB/README.md](PCB/README.md).
 
 ## Repository layout
 

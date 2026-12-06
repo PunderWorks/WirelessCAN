@@ -20,6 +20,8 @@ changing the hardware, and add to it rather than re-deciding something already s
   (`WirelessCAN.*`) lives beside them.
 - `src/` (with `include/` and `test/` once they exist) — firmware (PlatformIO, ESP32). Not
   started yet.
+- `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
+  once routing has started).
 - `manifest.kdl` — pins the Stackup parts library (`stackup-eda/library`) by commit.
 
 ## Hardware design (Stackup)

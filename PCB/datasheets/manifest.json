@@ -1,0 +1,71 @@
+{
+  "AP2112": {
+    "fetched": "2026-12-06",
+    "file": "AP2112.pdf",
+    "sha256": "ef8d376f2ec356e29172eb9e053819a0ebdcc576dba7fc9ab0505c568427920f",
+    "url": "https://www.diodes.com/assets/Datasheets/AP2112.pdf"
+  },
+  "ESP32-C3": {
+    "fetched": "2026-12-06",
+    "file": "ESP32-C3.pdf",
+    "sha256": "fede706c39ce663c861136724ffe32dff3f1407fa7f2dac18bbd0d21f0634205",
+    "url": "https://www.espressif.com/sites/default/files/documentation/esp32-c3_datasheet_en.pdf"
+  },
+  "ESP32-C3-HWDG": {
+    "fetched": "2026-12-06",
+    "file": "ESP32-C3-HWDG.pdf",
+    "sha256": "c7f30543822df0f08c5eecfe52fbfe10ac3508b252d69b5bad25ec194f835d40",
+    "url": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32c3/esp-hardware-design-guidelines-en-master-esp32c3.pdf"
+  },
+  "ESP32-C3-MINI-1": {
+    "fetched": "2026-12-06",
+    "file": "ESP32-C3-MINI-1.pdf",
+    "sha256": "b53790a43866afb431ecc121d1b73d514aea1bf4934906f2eab630310528b1e0",
+    "url": "https://www.espressif.com/sites/default/files/documentation/esp32-c3-mini-1_datasheet_en.pdf"
+  },
+  "JST-XH": {
+    "fetched": "2026-11-05",
+    "file": "JST-XH.pdf",
+    "sha256": "9426b136902f11900825077535e5c65032b7fbc31ffb59c5e9e1f463bb20fb90",
+    "url": "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf"
+  },
+  "MF-NSMF": {
+    "fetched": "2026-11-18",
+    "file": "MF-NSMF.pdf",
+    "sha256": "1e98bb9b863b43db0264681e6fd7683c0ecd033b63683fd8e3d7cab3e9c69bcb",
+    "url": "https://www.bourns.com/docs/Product-Datasheets/mf-nsmf.pdf"
+  },
+  "SN65HVD230": {
+    "fetched": "2026-12-06",
+    "file": "SN65HVD230.pdf",
+    "sha256": "e98fc0c59168c035d7958111924dae7e21e46ab45bdfd6400aef048299d6d716",
+    "url": "https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf"
+  },
+  "SS14": {
+    "fetched": "2026-11-05",
+    "file": "SS14.pdf",
+    "note": "downloaded by hand in a browser (site blocks automated fetches)",
+    "sha256": "1c2e8ca38c0a1afef95e4e329afc215094264244d161999f40765f5ef79d5720",
+    "url": "https://www.lcsc.com/datasheet/lcsc_datasheet_2407101109_MDD-Microdiode-Semiconductor-SS14_C2480.pdf"
+  },
+  "TS-1187A": {
+    "fetched": "2026-11-05",
+    "file": "TS-1187A.pdf",
+    "note": "downloaded by hand in a browser (site blocks automated fetches)",
+    "sha256": "64b75233cadaceb75ab3f3e33b532af8d04de98821c910ea13eb76c5fd1eed34",
+    "url": "https://www.lcsc.com/datasheet/lcsc_datasheet_2304140030_XKB-Connection-TS-1187A-B-A-B_C318884.pdf"
+  },
+  "USBLC6-2": {
+    "fetched": "2026-12-06",
+    "file": "USBLC6-2.pdf",
+    "sha256": "bc30154f310cd631043214ed52571daefe04270587ec55072d49a23bd18b9068",
+    "url": "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+  },
+  "WAGO-2601": {
+    "fetched": "2026-11-05",
+    "file": "WAGO-2601.pdf",
+    "note": "downloaded by hand in a browser (site blocks automated fetches)",
+    "sha256": "e5e8cf18e207ca7cbe5be39d9a525ed1ad7f98477633b2a76ef1691621d0ae80",
+    "url": "https://www.wago.com/global/pcb-terminal-blocks-and-pluggable-connectors/pcb-terminal-block/p/2601-1102"
+  }
+}
