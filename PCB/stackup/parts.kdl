@@ -1,0 +1,327 @@
+// Parts this board needs that the pinned Stackup library doesn't have. Each pad map follows the
+// manufacturer's pinout (pad N is the datasheet's pin N); sources are cited per part and saved
+// under ../datasheets/. The JST-XH, PTC, shunt, tactile switch and SS14 definitions are the same as
+// DroidCANBridge's. The ESP32-C3-MINI-1 and SN65HVD230 are candidates to upstream to the library.
+
+use "@stackup/passives"
+use "@stackup/types"
+
+// Espressif ESP32-C3-MINI-1-H4X: ESP32-C3FH4X (chip revision v1.1, 4 MB in-package flash), PCB
+// antenna, 13.2 x 16.6 mm, -40 to 105 °C. Espressif lists the H4X and N4X as recommended and
+// the N4/H4 as NRND (module datasheet v2.2, Table 1-1).
+//
+// Source: ../datasheets/ESP32-C3-MINI-1.pdf, Table 3-1 (pin definitions, p. 11), Table 4-3 (boot
+// mode, p. 13), Table 6-2 (supply, p. 21), Figure 11-1 (land pattern, p. 38). Footprint from
+// Espressif's KiCad library, checked against Figure 11-1: 48 pads 0.8 x 0.4 mm at 0.8 mm pitch,
+// pad-centre spans 11.8/11.9 and 9.8/9.9 mm, a 3 x 3 grid of 1.45 mm thermal pads (all 49) and
+// four 0.7 mm corner ground pads (50-53).
+//
+// Straps (Table 4-3): GPIO9 high = SPI boot, low = joint download (USB Serial/JTAG or UART0).
+// GPIO8 must be high for joint download and is floating at reset, so it needs a pull-up.
+// GPIO2 does not select the mode but Espressif recommends pulling it high against glitches.
+// Reset states (chip datasheet Table 2-1): GPIO9 IE+WPU; GPIO2, GPIO8 IE only; IO4-IO7, IO10 no
+// pull at reset.
+part esp32-c3-mini-1 {
+    symbol "RF_Module:ESP32-C3-WROOM-02"
+    reference U
+    value "ESP32-C3-MINI-1-H4X"
+    datasheet "https://www.espressif.com/sites/default/files/documentation/esp32-c3-mini-1_datasheet_en.pdf"
+    description "ESP32-C3 Wi-Fi + Bluetooth LE module, 4 MB flash, PCB antenna, -40 to 105 °C"
+    manufacturer "Espressif Systems"
+    order mpn="ESP32-C3-MINI-1-H4X" lcsc=C41349510 mouser="356-ESP32C3MINI1H4X"
+
+    pin "3V3" power_in
+    pin GND power_in
+
+    // 3.0-3.6 V; the external supply must deliver at least 0.5 A (Table 6-2). Peak draw is 350 mA
+    // (802.11b, 20.5 dBm, Table 6-4); the 500 mA here is the supply budget Espressif asks for.
+    port v3v3 type=power {
+        require net.voltage min="3.0V" max="3.6V"
+        add net.draw "500mA"
+        line rail pin="3V3"
+        line gnd pin=GND
+    }
+
+    pin EN input required {
+        role reset active=low pull=none
+        require net.rest not=low
+    }
+    port en pin=EN
+
+    pin IO9 bidirectional once {
+        role strap sampled=reset pull=internal-up \
+            note="boot mode: high is SPI boot, low is joint download (USB/UART)"
+        require net.rest high
+    }
+    pin IO8 bidirectional once {
+        role strap sampled=reset pull=none \
+            note="must be high for joint download; also UART0 ROM-print control"
+        require net.rest high
+    }
+    pin IO2 bidirectional once {
+        role strap sampled=reset pull=none \
+            note="Espressif recommends a pull-up against glitches (Table 4-3 note 2)"
+        require net.rest high
+    }
+
+    pin IO0 bidirectional once
+    pin IO1 bidirectional once
+    pin IO3 bidirectional once
+    pin IO4 bidirectional once
+    pin IO5 bidirectional once
+    pin IO6 bidirectional once
+    pin IO7 bidirectional once
+    pin IO10 bidirectional once
+    pin IO18 bidirectional once
+    pin IO19 bidirectional once
+    pin RXD0 bidirectional once
+    pin TXD0 bidirectional once
+    pin NC no_connect
+
+    // GPIO18 = USB_D-, GPIO19 = USB_D+ (Table 3-1), fixed to the USB Serial/JTAG PHY.
+    port usb type=usb {
+        line dp pin=IO19
+        line dm pin=IO18
+    }
+
+    package module footprint="WirelessCAN:ESP32-C3-MINI-1" {
+        pad GND 1
+        pad GND 2
+        pad "3V3" 3
+        pad NC 4
+        pad IO2 5
+        pad IO3 6
+        pad NC 7
+        pad EN 8
+        pad NC 9
+        pad NC 10
+        pad GND 11
+        pad IO0 12
+        pad IO1 13
+        pad GND 14
+        pad NC 15
+        pad IO10 16
+        pad NC 17
+        pad IO4 18
+        pad IO5 19
+        pad IO6 20
+        pad IO7 21
+        pad IO8 22
+        pad IO9 23
+        pad NC 24
+        pad NC 25
+        pad IO18 26
+        pad IO19 27
+        pad NC 28
+        pad NC 29
+        pad RXD0 30
+        pad TXD0 31
+        pad NC 32
+        pad NC 33
+        pad NC 34
+        pad NC 35
+        pad GND 36
+        pad GND 37
+        pad GND 38
+        pad GND 39
+        pad GND 40
+        pad GND 41
+        pad GND 42
+        pad GND 43
+        pad GND 44
+        pad GND 45
+        pad GND 46
+        pad GND 47
+        pad GND 48
+        pad GND 49
+        pad GND 50
+        pad GND 51
+        pad GND 52
+        pad GND 53
+    }
+
+    // Bulk for radio bursts plus local bypass (HWDG §1.3.2: at least 10 µF where the supply
+    // enters, 0.1 µF in parallel near the pin).
+    block supply {
+        default
+        place bulk Cbulk node="3V3" rail=v3v3 value="10µF" footprint="Capacitor_SMD:C_0805_2012Metric" note="module bulk for radio transmit bursts"
+        place decouple Cbypass node="3V3" rail=v3v3 value="100nF"
+    }
+
+    // EN delay: 10 kΩ / 1 µF, Espressif's recommended RC (HWDG §1.3.3).
+    block enable {
+        default
+        place pull-up Ren node=EN rail=v3v3 value="10kΩ" note="EN pull-up, releases reset"
+        place filter Cen node=EN rail=v3v3 value="1µF" note="EN reset-release delay"
+    }
+
+    peripheral GPIO gpio {
+        io IO0 IO1 IO2 IO3 IO4 IO5 IO6 IO7 IO8 IO9 IO10 IO18 IO19 RXD0 TXD0
+    }
+
+    peripheral UART0 uart {
+        tx TXD0
+        rx RXD0
+    }
+
+    // TWAI (classic CAN 2.0) is routed through the GPIO matrix: any GPIO.
+    peripheral TWAI can {
+        tx IO0 IO1 IO2 IO3 IO4 IO5 IO6 IO7 IO8 IO9 IO10 IO18 IO19 RXD0 TXD0
+        rx IO0 IO1 IO2 IO3 IO4 IO5 IO6 IO7 IO8 IO9 IO10 IO18 IO19 RXD0 TXD0
+    }
+}
+
+// TI SN65HVD230DR: 3.3 V classic CAN transceiver, 1 Mbps, SOIC-8.
+// Source: ../datasheets/SN65HVD230.pdf (SLOS346O): pin functions p. 5 (1 D, 2 GND, 3 VCC, 4 R,
+// 5 Vref, 6 CANL, 7 CANH, 8 RS); VCC 3.0-3.6 V (Table 8.3); ICC 17 mA max dominant or recessive
+// (p. 7); bus pins -4 to 16 V absolute (Table 8.1). D and RS have internal pull-ups to VCC
+// (equivalent schematics, p. 1), so D rests recessive while the MCU is in reset, and RS must be
+// pulled hard to GND for high-speed mode. No TXD dominant time-out.
+part sn65hvd230 {
+    symbol "Interface_CAN_LIN:SN65HVD230"
+    reference U
+    value "SN65HVD230DR"
+    datasheet "https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf"
+    description "3.3 V CAN transceiver, 1 Mbps, standby mode, SOIC-8"
+    manufacturer "Texas Instruments"
+    order mpn="SN65HVD230DR" lcsc=C12084 digikey="296-11654-1-ND"
+
+    pin D input
+    pin GND power_in
+    pin VCC power_in
+    pin R output
+    pin Vref output
+    pin CANL bidirectional
+    pin CANH bidirectional
+    pin Rs input
+
+    port vcc type=power {
+        require net.voltage min="3.0V" max="3.6V"
+        add net.draw "17mA"
+        line rail pin=VCC
+        line gnd pin=GND
+    }
+
+    package soic8 footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm" {
+        pad D 1
+        pad GND 2
+        pad VCC 3
+        pad R 4
+        pad Vref 5
+        pad CANL 6
+        pad CANH 7
+        pad Rs 8
+    }
+
+    block supply {
+        default
+        place decouple Cvcc node=VCC rail=vcc value="100nF"
+    }
+}
+
+// JST XH 2.50 mm, 3-position, top-entry through-hole header: the PunderWorks CAN connector
+// (1 CAN_GND, 2 CANL, 3 CANH). Same definition as DroidPowerSense and DroidCANBridge.
+// Source: ../datasheets/JST-XH.pdf (B3B-XH-A: 3 circuits, A = 5.0 mm, B = 9.9 mm; 3 A, 250 V).
+part jst-xh-3 {
+    symbol "Connector_Generic:Conn_01x03"
+    reference J
+    value "JST XH 3-pin"
+    description "JST XH 2.50 mm three-position polarized, top-entry through-hole header"
+    datasheet "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf"
+    manufacturer JST
+    order mpn="B3B-XH-A(LF)(SN)" mouser="306-B3BXHALFSNP" lcsc=C144394
+
+    pin 1 passive
+    pin 2 passive
+    pin 3 passive
+
+    package vertical footprint="Connector_JST:JST_XH_B3B-XH-A_1x03_P2.50mm_Vertical" {
+        pad 1 1
+        pad 2 2
+        pad 3 3
+    }
+}
+
+// Bourns MF-NSMF020X-2: PTC resettable fuse, 1206, Style 2. The PunderWorks CAN standard's
+// CAN_GND-to-GND link, sized for a 5 V board (as on DroidCANBridge).
+// Source: ../datasheets/MF-NSMF.pdf: Vmax 30 V, Imax 60 A, Ihold 0.20 A, Itrip 0.40 A,
+// R1max 3.3 ohm, max time to trip 0.6 s at 1.0 A (p. 1); recommended pads 1.0 x 1.6 mm, 2.0 mm
+// gap (p. 8). Non-polarized.
+part ptc-mf-nsmf020x {
+    symbol "Device:Polyfuse"
+    reference F
+    value "MF-NSMF020X-2"
+    description "PTC resettable fuse, 30 V, 60 A max fault, 0.20 A hold, 1206"
+    datasheet "https://www.bourns.com/docs/Product-Datasheets/mf-nsmf.pdf"
+    manufacturer "Bourns"
+    order mpn="MF-NSMF020X-2" lcsc=C210358 mouser="652-MF-NSMF020X-2" digikey="MF-NSMF020X-2CT-ND"
+
+    pin 1 passive
+    pin 2 passive
+    port a pin=1
+    port b pin=2
+
+    package smd-1206 footprint="WirelessCAN:Bourns_MF-NSMF_1206_Style2" {
+        pad 1 1
+        pad 2 2
+    }
+}
+
+// Würth 60900213421: 2.54 mm closed-top jumper shunt for J_TERM. BOM-only: no pins,
+// outline-only footprint.
+part jumper-shunt {
+    symbol "Connector_Generic:Conn_01x02"
+    reference SH
+    value "Jumper shunt for 2.54mm PinHeader"
+    description "2.54 mm pitch 2-position jumper shunt, closed top"
+    manufacturer "Würth Elektronik"
+    order mpn="60900213421" lcsc=C6823945 mouser="710-60900213421" digikey="732-2678-ND"
+
+    package shunt footprint="WirelessCAN:BOM_Only_JumperShunt" {
+    }
+}
+
+// XKB TS-1187A-B-A-B: 5.1 x 5.1 mm SMD tactile switch. Each terminal has two pads (1, 1 and
+// 2, 2) joined inside the switch (XKB drawing TS-1187A-X-X-X, ../datasheets/TS-1187A.pdf).
+part ts-1187a {
+    symbol "Switch:SW_Push"
+    reference SW
+    value "TS-1187A-B-A-B"
+    description "Tactile switch, SPST-NO, 5.1x5.1 mm SMD, 1.5 mm actuator"
+    datasheet "https://www.lcsc.com/datasheet/lcsc_datasheet_2304140030_XKB-Connection-TS-1187A-B-A-B_C318884.pdf"
+    manufacturer "XKB Connection"
+    order mpn="TS-1187A-B-A-B" lcsc=C318884
+
+    pin 1 passive
+    pin 2 passive
+    port a pin=1
+    port b pin=2
+
+    package smd footprint="WirelessCAN:XKB_TS-1187A-B-A-B" {
+        pad 1 1
+        pad 2 2
+    }
+}
+
+// SS14: 1 A, 40 V Schottky rectifier in SMA (DO-214AC). Ports follow forward current: a is
+// the anode, b the cathode; the band marks the cathode, KiCad D_SMA pad 1. VF ≤ 0.55 V at 1 A,
+// 40 V VRRM (MDD SS12-SS1200 datasheet, ../datasheets/SS14.pdf).
+part ss14 {
+    symbol "Device:D_Schottky"
+    reference D
+    value SS14
+    description "Schottky diode, 40 V, 1 A, SMA"
+    datasheet "https://www.lcsc.com/datasheet/lcsc_datasheet_2407101109_MDD-Microdiode-Semiconductor-SS14_C2480.pdf"
+    manufacturer "MDD (Microdiode Semiconductor)"
+    order mpn=SS14 lcsc=C2480
+
+    pin K passive
+    pin A passive
+    port a pin=A
+    port b pin=K
+
+    package sma footprint="Diode_SMD:D_SMA" {
+        pad K 1
+        pad A 2
+    }
+}

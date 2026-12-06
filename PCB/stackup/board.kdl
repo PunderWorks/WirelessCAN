@@ -1,0 +1,175 @@
+// Wireless CAN electrical design: bridges a classic CAN bus to other boards over ESP-NOW.
+//
+// ESP32-C3-MINI-1-H4X module (TWAI controller + Wi-Fi) with an SN65HVD230 3.3 V CAN transceiver;
+// two 3-pin JST-XH CAN connectors (PunderWorks CAN standard: CAN_GND, CANL, CANH) wired in
+// parallel for daisy-chaining, with a jumper for the 120 Ω terminator; 5 V in on a WAGO terminal;
+// USB-C to the C3's built-in USB Serial/JTAG for flashing and console. Requirements, decisions,
+// the GPIO table and the DC bias numbers are in ../README.md.
+use "@stackup/passives"
+use "@stackup/power/ldo/ap2112k"
+use "@stackup/connector/usb-c"
+use "@stackup/connector/terminal-block"
+use "@stackup/connector/jumper"
+use "@stackup/discrete/diode/usblc6"
+use "@stackup/mechanical"
+use "./parts.kdl"
+
+// Purchasing: one part number per value. All JLCPCB Basic (checked 2026-12-06).
+mpn "CC0603KRX7R9BB104" manufacturer="YAGEO" kind=capacitor value="100nF" rated_voltage="50V" {
+    catalog lcsc="C14663"
+}
+mpn "CL10A105KB8NNNC" manufacturer="Samsung Electro-Mechanics" kind=capacitor value="1µF" rated_voltage="50V" {
+    catalog lcsc="C15849"
+}
+mpn "CL21A106KAYNNNE" manufacturer="Samsung Electro-Mechanics" kind=capacitor value="10µF" rated_voltage="25V" {
+    catalog lcsc="C15850"
+}
+mpn "0603WAF1002T5E" manufacturer="UNI-ROYAL" kind=resistor value="10kΩ" {
+    catalog lcsc="C25804"
+}
+mpn "0603WAF5101T5E" manufacturer="UNI-ROYAL" kind=resistor value="5.1kΩ" {
+    catalog lcsc="C23186"
+}
+mpn "0603WAF220JT5E" manufacturer="UNI-ROYAL" kind=resistor value="22Ω" {
+    catalog lcsc="C23345"
+}
+mpn "0805W8F1200T5E" manufacturer="UNI-ROYAL" kind=resistor value="120Ω" {
+    catalog lcsc="C17437"
+}
+
+design wirelesscan {
+    stock { packages imperial="0603" }
+
+    match placement {
+        when kind=capacitor
+        when value="100nF"
+        set mpn="CC0603KRX7R9BB104"
+    }
+    match placement {
+        when kind=capacitor
+        when value="1µF"
+        set mpn="CL10A105KB8NNNC"
+    }
+    match placement {
+        when kind=capacitor
+        when value="10µF"
+        set mpn="CL21A106KAYNNNE"
+    }
+    match placement {
+        when kind=resistor
+        when value="10kΩ"
+        set mpn="0603WAF1002T5E"
+    }
+    match placement {
+        when kind=resistor
+        when value="5.1kΩ"
+        set mpn="0603WAF5101T5E"
+    }
+    match placement {
+        when kind=resistor
+        when value="22Ω"
+        set mpn="0603WAF220JT5E"
+    }
+    match placement {
+        when kind=resistor
+        when value="120Ω"
+        set mpn="0805W8F1200T5E"
+    }
+
+    // ── Power ────────────────────────────────────────────────────────────────────────────
+    // 5 V in on a WAGO terminal, or USB VBUS while flashing. Two SS14 Schottkys OR them onto
+    // VSYS: each stops one source back-feeding the other, and D_IN is also the reverse-polarity
+    // protection for the WAGO input.
+    place wago-2601-1102 J_PWR package=tht hand=#true note="5 V in: pin 1 +5V, pin 2 GND"
+    set J_PWR.1 net.voltage min="4.75V" max="5.25V"   // 5 V ±5%, the stated input
+
+    place ss14 D_IN
+    place ss14 D_USB
+    circuit J_PWR.1 D_IN ldo.in.rail name="+5V_IN"
+    circuit usb.VBUS D_USB ldo.in.rail name="VBUS"
+
+    // VSYS is the higher input less one SS14 drop: at most 0.55 V (VF at 1 A), less at this
+    // board's ≤ 370 mA. Lower bound from USB at the device end (4.4 V) - 0.55 V; see README.
+    place bulk C_VSYS node=ldo.in.rail rail=ldo.in value="10µF" footprint="Capacitor_SMD:C_0805_2012Metric" \
+        note="≥ 10 µF at the power entrance (ESP32-C3 HWDG §1.3.2), after the OR diodes"
+    set ldo.in.rail net.voltage min="3.85V" max="5.25V"
+    set ldo.in.rail net.name "VSYS"
+
+    place ap2112k3v3 ldo package=sot23-5 lcsc=C51118 note="genuine Diodes Inc. listing, not a clone"
+    set ldo.out.rail net.name "+3V3"
+
+    // ── USB-C (flashing and console) ─────────────────────────────────────────────────────
+    // USB 2.0 device: 5.1 kΩ Rd on each CC requests default USB power. D+/D- go straight to the
+    // C3's USB Serial/JTAG PHY through 22 Ω series resistors near the module (HWDG §1.4.8 /
+    // p. 17: reserve 22/33 Ω). U_ESD clamps the pair and VBUS at the connector.
+    place usb-c-receptacle usb package=hro manufacturer="Korean Hroparts Elec"
+    place pull-down R_CC1 node=usb.CC1 rail=ldo.out value="5.1kΩ" note="USB-C Rd, sink"
+    place pull-down R_CC2 node=usb.CC2 rail=ldo.out value="5.1kΩ" note="USB-C Rd, sink"
+    nc usb.SBU1 usb.SBU2 note="USB 2.0 only"
+
+    place usblc6 U_ESD package=sot23-6
+    circuit usb.VBUS U_ESD.VBUS
+
+    place resistor R_DP value="22Ω" intent=series note="USB D+ series, near the module"
+    place resistor R_DM value="22Ω" intent=series note="USB D- series, near the module"
+    circuit "usb.D+" U_ESD.IO1 R_DP mcu.IO19 name="USB_DP_CONN"
+    circuit "usb.D-" U_ESD.IO2 R_DM mcu.IO18 name="USB_DM_CONN"
+    set mcu.IO19 net.name "USB_DP"
+    set mcu.IO18 net.name "USB_DM"
+
+    // ── MCU ──────────────────────────────────────────────────────────────────────────────
+    place esp32-c3-mini-1 mcu v3v3=ldo.out
+
+    // Boot straps (module datasheet Table 4-3). IO9 high = SPI boot; SW_BOOT pulls it low for
+    // download mode if USB auto-download is ever unavailable. IO8 must be high for download mode
+    // and floats at reset. IO2 has no mode role but Espressif recommends a pull-up.
+    place pull-up R_IO9 node=mcu.IO9 rail=ldo.out value="10kΩ" note="BOOT strap: SPI boot"
+    place pull-up R_IO8 node=mcu.IO8 rail=ldo.out value="10kΩ" note="strap: high for download mode"
+    place pull-up R_IO2 node=mcu.IO2 rail=ldo.out value="10kΩ" note="strap: recommended high"
+    place ts-1187a SW_BOOT
+    circuit mcu.IO9 SW_BOOT ldo.out.gnd
+    set mcu.IO9 net.name "BOOT"
+
+    // ── CAN ──────────────────────────────────────────────────────────────────────────────
+    // TWAI on IO6 (TX) and IO7 (RX): no strap role, no pull at reset, no fixed function this
+    // board uses. The transceiver's D input has an internal pull-up, so the bus stays recessive
+    // while the C3 is in reset. RS tied to GND: high-speed mode (no slope control).
+    place sn65hvd230 can_xcvr vcc=ldo.out
+    circuit mcu.IO6 can_xcvr.D name="CAN_TX"
+    circuit can_xcvr.R mcu.IO7 name="CAN_RX"
+    circuit can_xcvr.Rs ldo.out.gnd
+    nc can_xcvr.Vref note="VCC/2 reference, unused"
+
+    // PunderWorks CAN standard: pin 1 CAN_GND, 2 CANL, 3 CANH. CAN_GND passes straight from
+    // J_CAN1 to J_CAN2 so the bus ground daisy-chains, and reaches this board's GND only through
+    // F_CAN_GND: if this board's WAGO GND comes off while a CAN cable stays connected, the PTC
+    // trips instead of the JST contact and signal wire carrying another device's return.
+    place jst-xh-3 J_CAN1 hand=#true note="CAN: 1 CAN_GND, 2 CANL, 3 CANH"
+    place jst-xh-3 J_CAN2 hand=#true note="CAN (daisy chain): 1 CAN_GND, 2 CANL, 3 CANH"
+    circuit can_xcvr.CANH J_CAN1.3 J_CAN2.3 name="CANH"
+    circuit can_xcvr.CANL J_CAN1.2 J_CAN2.2 name="CANL"
+    place ptc-mf-nsmf020x F_CAN_GND note="CAN bus ground reference to board GND (PTC limits fault current)"
+    circuit J_CAN1.1 J_CAN2.1 F_CAN_GND.1 name="CAN_GND"
+
+    // Termination: fit the shunt on J_TERM when this node is at an end of the bus.
+    place resistor R_TERM value="120Ω" footprint="Resistor_SMD:R_0805_2012Metric" \
+        note="bus terminator; 0805 for dissipation margin"
+    place jumper J_TERM footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" \
+        manufacturer=XFCN mpn="PZ254V-11-02P" lcsc=C492401 hand=#true value="TERM"
+    circuit can_xcvr.CANH R_TERM J_TERM can_xcvr.CANL
+
+    // M3 mounting holes, unplated.
+    place mounting-hole H1 package=m3 footprint="MountingHole:MountingHole_3.2mm_M3"
+    place mounting-hole H2 package=m3 footprint="MountingHole:MountingHole_3.2mm_M3"
+
+    // ── Ground ───────────────────────────────────────────────────────────────────────────
+    circuit ldo.out.gnd J_PWR.2 usb.GND usb.SHIELD U_ESD.GND F_CAN_GND.2 name="GND"
+
+    // ── Spares ───────────────────────────────────────────────────────────────────────────
+    nc mcu.IO0 mcu.IO1 mcu.IO3 mcu.IO4 mcu.IO5 mcu.IO10 mcu.RXD0 mcu.TXD0 \
+        note="spare; console is on USB Serial/JTAG"
+    nc mcu.NC note="module NC pads"
+
+    // ── Jumper shunt (BOM only, placed last so references don't shift) ───────────────────
+    place jumper-shunt SH_TERM hand=#true note="For J_TERM: fit on the bus-end boards only"
+}

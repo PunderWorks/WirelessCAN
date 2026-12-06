@@ -1,20 +1,78 @@
 # Wireless CAN — Hardware
 
-Requirements and design decisions for the board. Add to this file as decisions are made, and read
-it before changing the hardware.
+The electrical design is Stackup KDL in [`stackup/`](stackup/) (`board.kdl`, plus the local parts in
+`parts.kdl`). The KiCad board `WirelessCAN.kicad_pcb` is synced from it through
+`WirelessCAN.stackup_sch`. Manufacturer datasheets are in [`datasheets/`](datasheets/), with their
+source URLs and hashes in `datasheets/manifest.json`.
+
+```sh
+stackup check PCB/stackup/board.kdl --locked     # check the design
+stackup bom PCB/stackup/board.kdl --locked -o wirelesscan-bom.csv
+```
+
+After changing the KDL, use **Sync PCB from stackup** in KiCad's PCB editor, or sync headless with
+the board closed:
+
+```sh
+/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3 \
+  <stackup checkout>/kicad-plugin/sync_headless.py PCB/WirelessCAN.kicad_pcb
+```
+
+Commit the synced PCB with the KDL.
 
 ## Requirements
 
 | Area | Requirement |
 |---|---|
-| Size | As small as possible. |
-| MCU | ESP32-C3-MINI-1-H4X module (ESP32-C3, 4 MB flash, PCB antenna) on the board, placed by JLCPCB. Antenna end at the board edge, with the module's antenna keep-out free of copper on every layer. |
+| Size | As small as possible. Two M3 mounting holes. |
+| MCU | ESP32-C3-MINI-1-H4X module (ESP32-C3, 4 MB flash, PCB antenna) on the board, placed by JLCPCB. |
 | CAN | The C3's built-in TWAI controller, classic CAN 2.0 only. PunderWorks CAN standard (reference designs DroidPowerSense v1, DroidCANBridge): two 3-pin JST-XH connectors (daisy-chain in/out), pinout `1 CAN_GND, 2 CANL, 3 CANH`, printed on the silkscreen. CAN_GND to board GND through a PTC. Jumper-selectable 120 Ω termination. No power on the CAN connector. |
 | Power | 5 V in on a through-hole WAGO terminal, with reverse-polarity protection. No passthrough. USB VBUS may be present at the same time, so the WAGO and USB inputs each feed the board through a diode and neither back-feeds the other. |
 | Programming | USB-C connected to the C3's built-in USB Serial/JTAG (GPIO18/19): flashing and serial console with no USB-serial chip and no buttons. |
-| Assembly | SMD parts (module, regulator, transceiver, passives, USB-C if an SMD part is chosen) assembled by JLCPCB. The WAGO terminal, JST-XH connectors and termination jumper are through-hole and hand-soldered. |
-| Indicators | None required. |
+| Assembly | SMD parts assembled by JLCPCB, top side only. The WAGO terminal, JST-XH connectors and termination jumper are through-hole and hand-soldered. |
+| Indicators | None. |
 | Wireless | ESP-NOW between boards. Whether boards talk only to each other in configurable groups or join a WCB mesh is a firmware decision, deferred; the hardware does not depend on it. |
+
+## Circuit
+
+| Block | Parts | Notes |
+|---|---|---|
+| 5 V in | J1 (WAGO 2601-1102), D1 (SS14) | Pin 1 +5V, pin 2 GND. D1 is the reverse-polarity protection and one half of the OR. |
+| USB-C | J2 (HRO TYPE-C-31-M-12), R1/R2 5.1 kΩ, U2 (USBLC6-2SC6), D2 (SS14), R3/R4 22 Ω | 5.1 kΩ Rd on each CC (sink). U2 clamps D+/D- and VBUS at the connector. D2 ORs VBUS onto VSYS. R3/R4 sit near the module (HWDG §1.4.8). SBU unused. Shield to GND. |
+| 3.3 V | U1 (AP2112K-3.3), C1 10 µF (VSYS), C2/C3 1 µF | |
+| MCU | U3 (ESP32-C3-MINI-1-H4X), C4 10 µF, C5 100 nF, R5 10 kΩ + C6 1 µF (EN), R6/R7/R8 10 kΩ (straps), SW1 (BOOT) | EN RC per HWDG §1.3.3. SW1 pulls IO9 low: hold it through a reset (or power-up) to force download mode if USB auto-download is ever unavailable. |
+| CAN | U4 (SN65HVD230DR), C7 100 nF, J3/J4 (JST-XH 3), F1 (MF-NSMF020X-2), R9 120 Ω + J5 (TERM) | RS tied to GND: high-speed mode. Vref unused. CAN_GND runs straight from J3 to J4 and reaches GND only through F1. Fit the TERM shunt (SH1) on the bus-end boards only. |
+
+### GPIO table
+
+ESP32-C3-MINI-1 pin numbers from the module datasheet v2.2, Table 3-1; reset states from the
+ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
+
+| Module pin | GPIO | Net | Use | Notes |
+|---|---|---|---|---|
+| 5 | IO2 | strap | R8 10 kΩ pull-up | Strap (no mode role, pull-up recommended against glitches). Floating at reset otherwise. |
+| 8 | EN | EN | R5 10 kΩ + C6 1 µF | Chip enable, ~10 ms release delay. |
+| 20 | IO6 | CAN_TX | TWAI TX → U4 D | No strap role, no pull at reset. U4's D has an internal pull-up, so the bus is recessive while the C3 is in reset. |
+| 21 | IO7 | CAN_RX | TWAI RX ← U4 R | |
+| 22 | IO8 | strap | R7 10 kΩ pull-up | Must be high for download mode; floats at reset. Free GPIO after boot (keep it high-impedance or high). |
+| 23 | IO9 | BOOT | R6 10 kΩ pull-up, SW1 to GND | High = SPI boot, low = download. |
+| 26 | IO18 | USB_DM | USB D- via R4 | Fixed USB Serial/JTAG. |
+| 27 | IO19 | USB_DP | USB D+ via R3 | Fixed USB Serial/JTAG. |
+| 12, 13, 6, 18, 19, 16 | IO0, IO1, IO3, IO4, IO5, IO10 | — | spare, `nc` | |
+| 30, 31 | RXD0, TXD0 | — | spare, `nc` | UART0; the console is on USB. |
+
+### DC operating points
+
+| Node | Range | Limit (source) | OK |
+|---|---|---|---|
+| +5V_IN | 4.75-5.25 V (stated input) | SS14 VRRM 40 V | ✓ |
+| VBUS | 4.4-5.25 V at the device | USBLC6 / SS14 | ✓ |
+| VSYS | 3.85-5.25 V (higher input less ≤ 0.55 V, SS14 VF at 1 A) | AP2112K VIN 2.5-6 V; needs 3.35 V + dropout (≤ 0.2 V at 300 mA, ≤ 0.4 V at 600 mA, AP2112 p. 8) | ✓, 0.1 V margin at the USB low limit and full load |
+| +3V3 | 3.25-3.35 V (±1.5%) | Module 3.0-3.6 V (Table 6-2); SN65HVD230 3.0-3.6 V (§8.3) | ✓ |
+| +3V3 load | ≤ 368 mA peak: module 350 mA (802.11b 20.5 dBm, Table 6-4) + U4 17 mA + one strap pull-up held low | AP2112K 600 mA; Espressif asks for a ≥ 0.5 A supply (517 mA budgeted) | ✓ |
+| CAN_TX | C3 VOH ≥ 0.8 × VDD = 2.6 V | SN65HVD230 D VIH 2.0 V, VIL 0.8 V | ✓ |
+| CAN_RX | SN65HVD230 R VOH ≥ 2.4 V at 8 mA, VOL ≤ 0.4 V | C3 VIH 0.75 × VDD ≤ 2.51 V, VIL 0.25 × VDD ≥ 0.81 V | ✓ at the real µA load (VOH near VCC); the 8 mA datasheet figure alone would not show it |
+| LDO dissipation | Wi-Fi receive (84 mA, Table 6-4) + U4: ~0.1 A × 1.6 V ≈ 0.16 W → ~30 °C rise at θJA 184 °C/W (SOT-23-5, AP2112 p. 3) | TJ 150 °C | ✓ for ESP-NOW's bursty transmit; continuous full-power transmit (~0.57 W) would reach thermal shutdown |
 
 ## Decisions
 
@@ -25,17 +83,54 @@ it before changing the hardware.
   not CPU: a fully loaded 500 kbit/s bus is about 3,700 frames/s, and ESP-NOW packets can carry
   about 19 packed frames each. Firmware batches and filters frames. The C3's single core shares
   time between Wi-Fi and the TWAI interrupt, so a full-load stress test belongs on the bench
-  checklist. The ESP32-S3-MINI-1 (dual core, larger, different footprint) is the
-  upgrade if that test drops frames.
-- **H4X variant (2026-12-06).** Mouser and DigiKey list the ESP32-C3-MINI-1-N4 as not recommended
-  for new designs. The N4X is not stocked at LCSC or JLCPCB; the H4X (105 °C rating, same
-  footprint) is active and stocked at JLCPCB (C41349510), Mouser and LCSC.
+  checklist. The ESP32-S3-MINI-1 (dual core, larger, different footprint) is the upgrade if that
+  test drops frames.
+- **H4X variant (2026-12-06).** Espressif lists the N4X and H4X as recommended and the N4 as NRND
+  (module datasheet Table 1-1). The N4X is not stocked at LCSC or JLCPCB; the H4X (105 °C rating,
+  same footprint) is stocked at JLCPCB (C41349510), Mouser and LCSC.
 - **USB-C programming.** Uses the C3's built-in USB, so no USB-serial chip, and it enters
-  download mode on its own.
+  download mode on its own. SW1 is a recovery path only.
+- **SN65HVD230 instead of DroidCANBridge's TCAN334G (2026-12-06).** Classic CAN only needs a
+  1 Mbps transceiver. The SN65HVD230DR is about a quarter of the price ($0.58 vs $2.48 at LCSC) and
+  far better stocked (JLCPCB 117,720, Preferred Extended, vs 611). It has no TXD dominant
+  time-out, which the TCAN334G has: a firmware fault holding CAN_TX low would block the bus until
+  reset. The TCAN334G is a drop-in swap of the transceiver block if that matters more than cost.
+- **CAN on IO6/IO7.** No strap role, no pull at reset, and not the USB or UART0 pins.
+- **Antenna over the board with a copper keep-out, not overhanging the edge.** Espressif's
+  first choice is the antenna outside the board (HWDG §1.4.7). Overhanging parts complicate
+  JLCPCB's panel rails, so the antenna sits at the top edge with no copper on either layer from
+  x = 28 mm to the right edge, top 5.8 mm. Revisit if range testing disappoints.
+- **10 µF as 25 V 0805 (CL21A106KAYNNNE).** A 10 V 0603 loses roughly half its capacitance at
+  5 V DC bias, which would defeat the ≥ 10 µF Espressif asks for at the power entrance.
+
+## Layout
+
+`scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, two layers, module top-right with
+its antenna on the top edge, WAGO on the left edge, CAN connectors and USB-C on the bottom edge,
+GND pours on both layers and the antenna rule area. Routing is not done. Once routing starts, move
+parts in KiCad; don't rerun the script.
+
+For routing:
+
+- Keep the GND plane continuous under the module and stitch both pours with vias, densely along
+  the edge of the antenna keep-out. The module's corner and thermal pads (49-53) show as starved
+  thermals until stitched.
+- USB D+/D- as a pair, short, no vias if possible, over unbroken GND (HWDG §1.4.8). A 90 Ω
+  differential pair isn't practical on 1.6 mm two-layer; keep the run short instead.
+- VSYS and +3V3 at the Power net class width (0.5 mm). C5 and C4 as close to module pin 3 as
+  possible.
+- CANH/CANL routed together.
+
+DRC with no routing: 0 courtyard or clearance errors, 7 starved thermals (above), and silkscreen
+warnings from the auto-placed reference designators.
 
 ## Open
 
-- C3 pin assignment for TWAI TX/RX, avoiding the strapping pins and the USB pins.
-- USB-C connector part, and the diode OR-ing of WAGO 5 V and VBUS.
-- 3.3 V regulator part, sized for the C3's Wi-Fi transmit peaks plus the transceiver.
-- ESP32-C3-MINI-1 part in the Stackup library.
+- The HRO TYPE-C-31-M-12 datasheet isn't in `datasheets/` (the LCSC link returned an empty page),
+  and KiCad 10 has no 3D model for it. Its footprint is the library's and KiCad's stock one;
+  confirm it against HRO's drawing before ordering.
+- Bench checklist (first board): current-limited supply, VSYS and +3V3 with and without USB
+  plugged in, no back-feed into a USB host with only the WAGO powered; EN rise; USB enumeration
+  and flashing without SW1; SW1 recovery; CAN at 500 kbit/s and 1 Mbit/s with the terminator
+  fitted and not; full bus load stress test for dropped frames; LDO temperature during sustained
+  ESP-NOW traffic; range with the board in its enclosure.
