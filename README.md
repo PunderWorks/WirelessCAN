@@ -1,0 +1,36 @@
+# Wireless CAN
+
+A small board that carries CAN bus traffic over the air. Each board sits on a local CAN bus,
+listens to its frames, and forwards them to the other boards over ESP-NOW, which put them back on
+their own buses. Two droid sections, or a droid and a remote station, can then share one logical
+CAN bus with no wire between them.
+
+The idea follows Greg Hulette's
+[Wireless Communication Board (WCB)](https://github.com/greghulette/Wireless_Communication_Board-WCB),
+which bridges serial devices over ESP-NOW. This board does the same job for CAN.
+
+- **MCU:** ESP32-family module with Wi-Fi (for ESP-NOW) and the built-in TWAI (CAN 2.0) controller
+- **CAN:** on-board transceiver, daisy-chain connectors and a jumper for the 120 Ω termination
+- **Firmware:** PlatformIO, in [`src/`](src/)
+
+Status: initial setup. The board's requirements and design decisions will be recorded in
+[PCB/README.md](PCB/README.md) as they are made.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| [`PCB/`](PCB/) | Hardware: the Stackup design (the electrical source of truth), the KiCad board, datasheets and production files |
+| [`src/`](src/) | Firmware (not started yet) |
+| `manifest.kdl` | Pins the Stackup parts library by commit |
+
+## Building the hardware
+
+The circuit is written in Stackup KDL rather than KiCad schematics. Check it with:
+
+```sh
+stackup check PCB/stackup/board.kdl --locked
+```
+
+then sync the KiCad board from it with the Stackup KiCad plugin. See [AGENTS.md](AGENTS.md) for
+the full workflow.
