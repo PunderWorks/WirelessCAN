@@ -124,7 +124,7 @@ needed traces in place of the In2 plane. VSYS, +5V_IN and VBUS were already trac
 ≤ 0.37 A against about 1.4 A for a 10 °C rise on 1 oz outer copper, IPC-2221). The C3's USB is
 Full Speed (12 Mbit/s), so the short D+/D- run doesn't need a controlled 90 Ω pair. Four layers
 remain the fallback if range or USB turn out marginal on the bench; the four-layer version is
-in git history (commit "Route most of the board and clean up the silkscreen (4-layer)").
+on the `routing` branch (commit "Route most of the board and clean up the silkscreen (4-layer)").
 
 ### Routing
 
@@ -162,11 +162,95 @@ pads to the pours solid (it is reflowed, and its corner pads only have room for 
 accepts one spoke on J2's A12/B1 GND pad, which also has a trace to the shell. C3's GND pad has its
 own via to the bottom pour.
 
+## Ordering
+
+The board is fabricated and assembled at JLCPCB.
+
+| Setting | Value |
+|---|---|
+| Size | 48 × 32 mm (the module's antenna overhangs the top edge) |
+| Layers | 2: F.Cu and B.Cu, each with a GND pour |
+| Thickness | 1.6 mm |
+| Copper | 1 oz |
+| Minimum track, space and drill | 0.25 mm, 0.2 mm, 0.3 mm (vias are 0.6/0.3 and 0.8/0.4 mm) |
+| Vias | Tented both sides |
+| Mask and silkscreen | Blue mask, white silkscreen |
+| Finish | ENIG |
+| Assembly | Top side only, 25 parts. No fiducials |
+
+Production files are in [production/](production/):
+
+| File | Use |
+|---|---|
+| `jlcpcb/WirelessCAN_1_0.zip` | Upload to JLCPCB: Gerbers and drills from the Fabrication Toolkit plugin |
+| `jlcpcb/WirelessCAN_1_0_bom.csv`, `jlcpcb/WirelessCAN_1_0_positions.csv` | JLCPCB's assembly BOM (LCSC numbers) and placement file, with the plugin's JLCPCB rotation corrections. Upload these, not `placement/`, to JLCPCB |
+| `jlcpcb/WirelessCAN_1_0_designators.csv`, `jlcpcb/netlist.ipc` | The plugin's designator list and IPC netlist |
+| `gerbers/WirelessCAN-gerbers.zip` | The same board for any other fab: Gerbers (Protel extensions), PTH and NPTH Excellon drills, the Gerber job file, and the IPC-D-356 netlist (`WirelessCAN.d356`) |
+| `gerbers/*` | The same files unzipped, plus drill maps |
+| `bom/WirelessCAN-bom-assembly.csv` | BOM for the assembler: only the 25 parts JLCPCB fits |
+| `bom/WirelessCAN-bom.csv` | Full purchasing BOM from `stackup bom --locked`. It also lists the hand-fit parts (`Hand`/`DNP` = Yes) and the mounting holes |
+| `placement/WirelessCAN-pos.csv` | KiCad's pick-and-place file (mm, top side, DNP excluded). Its designators match the assembly BOM's |
+| `misc/` | Local only (ignored by git): the STEP model and the DRC report |
+
+Before ordering, recheck stock for every line in the assembly BOM. In JLCPCB's placement preview,
+check the orientation of U1 and U2 (SOT-23), U4 (SOIC-8), U3 (the module), D1/D2 (cathode bar)
+and J2.
+
+**Hand-fit parts.** All through-hole parts are left off the assembly order (`hand=#true` in
+`board.kdl`, which the sync turns into "exclude from BOM" and "exclude from position files"):
+- the WAGO power terminal (J1);
+- the JST-XH CAN connectors (J3, J4);
+- the termination header (J5) and its jumper shunt (SH1).
+
+The M3 mounting holes (H1-H3) are drilled, not bought, so they have no MPN and are left out too.
+
+### Regenerating production files
+
+Run this after any layout or KDL change, from the repo root, with KiCad 10 and the Fabrication
+Toolkit plugin installed:
+
+```sh
+python3 scripts/pcb/export_production.py
+```
+
+It runs the same commands as Amidala, against the saved board (it never writes the board):
+
+```sh
+K=kicad-cli; B=PCB/WirelessCAN.kicad_pcb; O=PCB/production
+$K pcb drc --refill-zones --severity-all --format report -o $O/misc/WirelessCAN-drc.rpt $B
+$K pcb export gerbers -l F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts \
+   --subtract-soldermask --check-zones -o $O/gerbers/ $B
+$K pcb export drill --format excellon --excellon-units mm --excellon-separate-th \
+   --generate-map --map-format gerberx2 -o $O/gerbers/ $B
+$K pcb export pos --format csv --units mm --side both --exclude-dnp -o $O/placement/WirelessCAN-pos.csv $B
+$K pcb export ipcd356 -o $O/gerbers/WirelessCAN.d356 $B
+$K pcb export step --force -o $O/misc/WirelessCAN.step $B
+stackup bom PCB/stackup/board.kdl --locked > $O/bom/WirelessCAN-bom.csv
+```
+
+Then it does the steps Amidala does by hand:
+1. Builds `WirelessCAN-bom-assembly.csv` from `WirelessCAN-bom.csv`, keeping only the rows whose
+   `DNP` is not `Yes` and that have an MPN.
+2. Runs the Fabrication Toolkit on a scratch copy of the board, with the options in
+   [`fabrication-toolkit-options.json`](fabrication-toolkit-options.json) (Snips' settings), and
+   puts its files in `jlcpcb/`. In KiCad, the plugin's button writes the same files to
+   `production/` itself; move them into `jlcpcb/`.
+3. Rezips the Gerber, drill, job and `.d356` files.
+4. Confirms that the assembly BOM, the placement file and the JLCPCB BOM and positions list the
+   same parts.
+
+It stops if DRC reports an error or an unconnected pad, if an assembled part has no LCSC number
+(in the KDL, or in the board because it hasn't been synced), or if a hand-fit part reaches any
+assembly file. Its filtering and checks are unit-tested (`python3 -m unittest discover -s
+scripts/pcb`, run in CI). Commit `production/` with the change it came from.
+
 ## Open
 
-- The HRO TYPE-C-31-M-12 datasheet isn't in `datasheets/` (the LCSC link returned an empty page),
-  and KiCad 10 has no 3D model for it. Its footprint is the library's and KiCad's stock one;
-  confirm it against HRO's drawing before ordering.
+- The HRO TYPE-C-31-M-12 drawing isn't in `datasheets/`: LCSC and HRO's file host both refuse
+  scripted downloads. HRO links it from en.krhro.com (product TYPE-C-31-M-12); download it in a
+  browser, add it to `datasheets/`, and compare J2's pads, NPTH pegs and shell slots with it
+  (`footprint_geometry.py`). The footprint is KiCad's stock one and the 3D model is LCSC's; neither
+  has been checked against HRO's drawing yet.
 - Bench checklist (first board): current-limited supply, VSYS and +3V3 with and without USB
   plugged in, no back-feed into a USB host with only the WAGO powered; EN rise; USB enumeration
   and flashing without SW1; SW1 recovery; CAN at 500 kbit/s and 1 Mbit/s with the terminator
