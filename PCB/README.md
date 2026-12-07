@@ -24,7 +24,7 @@ Commit the synced PCB with the KDL.
 
 | Area | Requirement |
 |---|---|
-| Size | As small as possible. Three M3 mounting holes, spread for support. |
+| Size | As small as possible. Four layers (see Layout). Three M3 mounting holes, spread for support. |
 | MCU | ESP32-C3-MINI-1-H4X module (ESP32-C3, 4 MB flash, PCB antenna) on the board, placed by JLCPCB. |
 | CAN | The C3's built-in TWAI controller, classic CAN 2.0 only. PunderWorks CAN standard (reference designs DroidPowerSense v1, DroidCANBridge): two 3-pin JST-XH connectors (daisy-chain in/out), pinout `1 CAN_GND, 2 CANL, 3 CANH`, printed on the silkscreen. CAN_GND to board GND through a PTC. Jumper-selectable 120 Ω termination. No power on the CAN connector. |
 | Power | 5 V in on a through-hole WAGO terminal, with reverse-polarity protection. No passthrough. USB VBUS may be present at the same time, so the WAGO and USB inputs each feed the board through a diode and neither back-feeds the other. |
@@ -108,26 +108,55 @@ ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
 
 ## Layout
 
-`scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, two layers, module top-right with
-its antenna hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the
-bottom edge, three M3 holes (left edge, bottom edge, and right edge beside the USB-C, which
-takes the cable force), and GND pours on both layers. Routing is not done. Once routing starts, move
-parts in KiCad; don't rerun the script.
+`scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, module top-right with its antenna
+hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the bottom edge, and
+three M3 holes. Parts have since been moved by hand, and the board is now four layers (below).
+Routing is not done. Move parts in KiCad; don't rerun the script, which writes the old two-layer
+pours.
 
-For routing:
+### Stackup
 
-- Keep the GND plane continuous under the module and stitch both pours with vias, densely along
-  the top edge beside the module (HWDG §1.4.7 asks for ground copper and dense ground vias near
-  the antenna). The module's top corner pads (50, 51) show as starved thermals until stitched.
-- USB D+/D- as a pair, short, no vias if possible, over unbroken GND (HWDG §1.4.8). A 90 Ω
-  differential pair isn't practical on 1.6 mm two-layer; keep the run short instead.
-- VSYS and +3V3 at the Power net class width (0.5 mm). C5 and C4 as close to module pin 3 as
-  possible.
+Four layers, JLCPCB's standard 1.6 mm JLC04161H-7628 stackup, following ESP32-C3 HWDG §1.4.1
+(four layers recommended: signals on top, a solid GND plane on layer 2, power on layer 3, few
+traces on the bottom).
+
+| Layer | Use |
+|---|---|
+| F.Cu | parts and signals; no pour |
+| In1.Cu | solid GND plane, no traces (0.21 mm below F.Cu) |
+| In2.Cu | +3V3 plane over the whole board, with a VSYS island (priority 1) around D1, D2, C1, C2 and U1 VIN |
+| B.Cu | a few signals; no parts, no pour |
+
+Outer copper 1 oz, inner 0.5 oz; prepreg 7628 (0.21 mm, εr 4.4) and a 1.065 mm core. Order with
+the JLC04161H-7628 stackup selected so these numbers hold.
+
+**Decision (2026-12-06): four layers, with power planes.** A two-layer board this dense can't
+keep the continuous ground Espressif asks for under the module, and the power would have to be
+routed. With layer 2 as solid GND and layer 3 as +3V3 and VSYS planes, every ground and power pad
+needs only a via. The cost is a few dollars more per order at JLCPCB; assembly is unchanged. No
+GND pours on the outer layers: layer 2 is the ground, and outer pours only made slivers and
+starved thermals.
+
+### Routing
+
+- Every GND pad gets a via to In1, every +3V3 and VSYS pad a via to In2. Put decoupling vias at
+  the capacitor pad, on the side toward the IC pin.
+- VSYS island bounds come from the pads it feeds; if D1, D2, C1, C2 or U1 move, adjust the island
+  so it still covers their VSYS pads. +5V_IN (J1 to D1) and VBUS (J2 to U2 and D2) are short
+  traces on F.Cu.
+- Bottom-layer traces reference In2: don't run them across the VSYS/+3V3 split. Nothing on the
+  bottom is fast; keep USB and CAN on F.Cu, over In1.
+- Stitch the module's GND pads to In1 with vias, densely along the top edge beside the module
+  (HWDG §1.4.7).
+- USB D+/D- as a 90 Ω differential pair on F.Cu over In1, short, no vias (HWDG §1.4.8). Take
+  the width and gap for this stackup from JLCPCB's impedance calculator, and check the result
+  against the USB-C and USBLC6 pad pitch.
+- C5 and C4 as close to module pin 3 as possible; C2 close to U1 VIN.
 - CANH/CANL routed together.
 
-DRC with no routing: 0 courtyard, clearance or edge-clearance errors, 6 starved thermals (the
-module's corner pads and the USB-C ground pads, until stitched), and silkscreen warnings from the
-auto-placed reference designators.
+DRC with no routing or vias: 0 courtyard, clearance or edge-clearance errors. Unconnected items
+and isolated-copper warnings on the inner planes remain until the vias are in, as do silkscreen
+warnings from the auto-placed reference designators.
 
 ## Open
 
