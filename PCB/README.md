@@ -129,11 +129,16 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
 ### Routing
 
 - Espressif's two-layer rule (HWDG §1.4.1): a complete ground plane for the module on the
-  bottom. Keep bottom traces out from under the module (x 34-48, y 0-11); the USB pair and the
-  CAN_TX/CAN_RX ends still dip under it and should move to F.Cu.
-- Stitch the top pour to the bottom with vias, densely along the top edge beside the module
-  (HWDG §1.4.7), and give each top-pour piece and each starved GND pad (module corners, J2, U2,
-  C3) a via.
+  bottom. **Accepted exception (2026-12-06):** the USB D+/D- pair reaches the module's IO18/IO19
+  pads through short bottom stubs that enter about 3 mm under the module's lower edge (y 7.9-12),
+  more than 10 mm from the antenna; there is no top-side route. The module has its own ground
+  plane and shield, the guide's two-layer rule is written for chip-down designs ("no official
+  two-layer modules"), and nothing crosses under the module or near the antenna end. Keep it
+  that way.
+- To do: stitch the two pours together. Put a GND via within about 1 mm of each USB via (four,
+  under the module's lower edge) so the return current changes layers with the signal, a row
+  along the top edge beside the module (HWDG §1.4.7), and a loose grid elsewhere. As routed
+  there are six GND vias, one of them near the top edge.
 - +3V3 to U4 runs on B.Cu alongside CAN_TX, so the two make one slot in the bottom pour rather
   than two; keep that pairing if either moves.
 - USB D+/D- together, short, as few vias as possible (HWDG §1.4.8).
@@ -146,9 +151,10 @@ SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module
 stay on F.Fab for the assembly drawing. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
 outlines run off the board edge, where the fab clips them.
 
-DRC (two layers, routing in progress): no clearance, courtyard, edge or silkscreen findings.
-Remaining: GND stitching (three top-pour pieces and two J2 GND pads unconnected) and six starved
-thermals, which the stitching vias above clear.
+DRC (routed): 0 violations, 0 unconnected pads. `WirelessCAN.kicad_dru` connects the module's GND
+pads to the pours solid (it is reflowed, and its corner pads only have room for one spoke) and
+accepts one spoke on J2's A12/B1 GND pad, which also has a trace to the shell. C3's GND pad has its
+own via to the bottom pour.
 
 ## Open
 
