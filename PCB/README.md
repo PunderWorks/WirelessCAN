@@ -148,10 +148,11 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
 
 Silkscreen: reference designators are hidden on the mounting holes (H1-H3), the BOM-only shunt
 SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module. Their names
-stay on F.Fab for the assembly drawing. The back carries the 10 mm PunderWorks logo and a QR code
+stay on F.Fab for the assembly drawing. The back carries the 14 mm PunderWorks logo (as on DroidCANBridge and DroidPowerSense) and a QR code
 (6.2 mm, KiCad barcode item, ECC L) for `HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN`, upper case so
-it encodes alphanumeric and stays small, as on DroidCANBridge. Both sit clear of vias and
-through-hole pads, so no drill hole cuts the artwork; keep it that way if vias move. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
+it encodes alphanumeric and stays small, as on DroidCANBridge. The QR code sits clear of vias
+and through-hole pads so no drill hole breaks it up; keep it that way if vias move. The logo
+prints over a few tented stitching vias, which is fine for artwork. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
 outlines run off the board edge, where the fab clips them.
 
 DRC (routed): 0 violations, 0 unconnected pads. `WirelessCAN.kicad_dru` connects the module's GND
