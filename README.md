@@ -15,7 +15,7 @@ which bridges serial devices over ESP-NOW. This board does the same job for CAN.
 - **Power:** 5 V on a WAGO terminal, or USB-C, which is also how it is flashed
 - **Firmware:** PlatformIO, in [`src/`](src/)
 
-Status: circuit designed and parts placed; routing in progress. Requirements, design decisions
+Status: circuit designed and board routed (two layers). Requirements, design decisions
 and the GPIO table are in [PCB/README.md](PCB/README.md).
 
 ## Repository layout

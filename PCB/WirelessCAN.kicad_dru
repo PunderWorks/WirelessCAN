@@ -8,3 +8,21 @@
 (rule "ESP32-C3 module pads at the antenna edge"
     (condition "A.memberOfFootprint('U3')")
     (constraint edge_clearance (min 0.25mm)))
+
+# The module outline (around the overhanging antenna), the USB-C mouth and the WAGO wire-entry
+# mark run to or past the board edge by design; the fab clips silkscreen there.
+(rule "Footprint outlines that run off the board edge"
+    (layer "F.Silkscreen")
+    (condition "(A.Layer == 'Edge.Cuts' && (B.memberOfFootprint('U3') || B.memberOfFootprint('J1') || B.memberOfFootprint('J2'))) || (B.Layer == 'Edge.Cuts' && (A.memberOfFootprint('U3') || A.memberOfFootprint('J1') || A.memberOfFootprint('J2')))")
+    (constraint silk_clearance (min -10mm)))
+
+# The module's GND pads connect to the pours solid, not through thermal spokes: JLCPCB reflows the
+# module, so spokes don't help soldering, and the corner pads (50, 51) only have room for one.
+(rule "ESP32-C3 module GND pads: solid zone connection"
+    (condition "A.memberOfFootprint('U3') && A.NetName == 'GND'")
+    (constraint zone_connection solid))
+
+# J2's A12/B1 GND pad sits between VBUS and the shell; one spoke plus its trace to the shell pad.
+(rule "USB-C GND pads: one spoke"
+    (condition "A.memberOfFootprint('J2') && A.NetName == 'GND'")
+    (constraint min_resolved_spokes 1))

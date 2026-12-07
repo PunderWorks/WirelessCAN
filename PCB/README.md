@@ -24,7 +24,7 @@ Commit the synced PCB with the KDL.
 
 | Area | Requirement |
 |---|---|
-| Size | As small as possible. Three M3 mounting holes, spread for support. |
+| Size | As small as possible. Two layers (see Layout). Three M3 mounting holes, spread for support. |
 | MCU | ESP32-C3-MINI-1-H4X module (ESP32-C3, 4 MB flash, PCB antenna) on the board, placed by JLCPCB. |
 | CAN | The C3's built-in TWAI controller, classic CAN 2.0 only. PunderWorks CAN standard (reference designs DroidPowerSense v1, DroidCANBridge): two 3-pin JST-XH connectors (daisy-chain in/out), pinout `1 CAN_GND, 2 CANL, 3 CANH`, printed on the silkscreen. CAN_GND to board GND through a PTC. Jumper-selectable 120 Ω termination. No power on the CAN connector. |
 | Power | 5 V in on a through-hole WAGO terminal, with reverse-polarity protection. No passthrough. USB VBUS may be present at the same time, so the WAGO and USB inputs each feed the board through a diode and neither back-feeds the other. |
@@ -108,26 +108,59 @@ ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
 
 ## Layout
 
-`scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, two layers, module top-right with
-its antenna hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the
-bottom edge, three M3 holes (left edge, bottom edge, and right edge beside the USB-C, which
-takes the cable force), and GND pours on both layers. Routing is not done. Once routing starts, move
-parts in KiCad; don't rerun the script.
+`scripts/pcb/place_v1.py` made the starting layout: 48 x 32 mm, module top-right with its antenna
+hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the bottom edge, and
+three M3 holes. Parts have since been moved by hand. Move parts in KiCad; don't rerun the script.
 
-For routing:
+### Stackup
 
-- Keep the GND plane continuous under the module and stitch both pours with vias, densely along
-  the top edge beside the module (HWDG §1.4.7 asks for ground copper and dense ground vias near
-  the antenna). The module's top corner pads (50, 51) show as starved thermals until stitched.
-- USB D+/D- as a pair, short, no vias if possible, over unbroken GND (HWDG §1.4.8). A 90 Ω
-  differential pair isn't practical on 1.6 mm two-layer; keep the run short instead.
-- VSYS and +3V3 at the Power net class width (0.5 mm). C5 and C4 as close to module pin 3 as
-  possible.
+Two layers, 1.6 mm FR4, 1 oz copper, with a GND pour on each side (islands removed on fill).
+
+**Decision (2026-12-06): two layers, after trying four.** The board went to four layers (solid
+GND on In1, +3V3 and a VSYS island on In2) while routing started. Once most of it was routed, a
+two-layer trial showed the bottom GND pour stays one piece over about 80 % of the board, the top
+pour breaks into a few pieces that each take one stitching via, and only two +3V3 connections
+needed traces in place of the In2 plane. VSYS, +5V_IN and VBUS were already traces (0.5 mm:
+≤ 0.37 A against about 1.4 A for a 10 °C rise on 1 oz outer copper, IPC-2221). The C3's USB is
+Full Speed (12 Mbit/s), so the short D+/D- run doesn't need a controlled 90 Ω pair. Four layers
+remain the fallback if range or USB turn out marginal on the bench; the four-layer version is
+in git history (commit "Route most of the board and clean up the silkscreen (4-layer)").
+
+### Routing
+
+- Espressif's two-layer rule (HWDG §1.4.1): a complete ground plane for the module on the
+  bottom. **Accepted exception (2026-12-06):** the USB D+/D- pair reaches the module's IO18/IO19
+  pads through short bottom stubs that enter about 3 mm under the module's lower edge (y 7.9-12),
+  more than 10 mm from the antenna; there is no top-side route. The module has its own ground
+  plane and shield, the guide's two-layer rule is written for chip-down designs ("no official
+  two-layer modules"), and nothing crosses under the module or near the antenna end. Keep it
+  that way.
+- GND stitching (44 vias, 0.6/0.3 mm, tented): a GND via about 1 mm from each USB via (one at
+  2.3 mm, the closest that fits below the module), a 1.5 mm row along the top edge and the
+  module's sides (HWDG §1.4.7), and a 4 mm grid elsewhere. Added by script where a via fits
+  inside both pours clear of pads, courtyards and the M3 screw heads; DRC-checked.
+- +3V3 to U4 runs on B.Cu alongside CAN_TX, so the two make one slot in the bottom pour rather
+  than two; keep that pairing if either moves.
+- USB D+/D- together, short, as few vias as possible (HWDG §1.4.8).
+- Power nets at the Power net class width (0.5 mm). C5 and C4 as close to module pin 3 as
+  possible; C2 close to U1 VIN.
 - CANH/CANL routed together.
 
-DRC with no routing: 0 courtyard, clearance or edge-clearance errors, 6 starved thermals (the
-module's corner pads and the USB-C ground pads, until stitched), and silkscreen warnings from the
-auto-placed reference designators.
+Silkscreen: reference designators are hidden on the mounting holes (H1-H3), the BOM-only shunt
+SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module. Their names
+stay on F.Fab for the assembly drawing. J1's polarity is marked on the front, "+" and "−" (1.2 mm)
+just right of the WAGO beside its + and − rows, where they stay visible with the terminal fitted
+and wired. The back carries the 14 mm PunderWorks logo (as on DroidCANBridge and DroidPowerSense) and a QR code
+(6.2 mm, KiCad barcode item, ECC L) for `HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN`, upper case so
+it encodes alphanumeric and stays small, as on DroidCANBridge. The QR code sits clear of vias
+and through-hole pads so no drill hole breaks it up; keep it that way if vias move. The logo
+prints over a few tented stitching vias, which is fine for artwork. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
+outlines run off the board edge, where the fab clips them.
+
+DRC (routed): 0 violations, 0 unconnected pads. `WirelessCAN.kicad_dru` connects the module's GND
+pads to the pours solid (it is reflowed, and its corner pads only have room for one spoke) and
+accepts one spoke on J2's A12/B1 GND pad, which also has a trace to the shell. C3's GND pad has its
+own via to the bottom pour.
 
 ## Open
 
