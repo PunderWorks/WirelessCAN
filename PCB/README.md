@@ -135,10 +135,10 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
   plane and shield, the guide's two-layer rule is written for chip-down designs ("no official
   two-layer modules"), and nothing crosses under the module or near the antenna end. Keep it
   that way.
-- To do: stitch the two pours together. Put a GND via within about 1 mm of each USB via (four,
-  under the module's lower edge) so the return current changes layers with the signal, a row
-  along the top edge beside the module (HWDG §1.4.7), and a loose grid elsewhere. As routed
-  there are six GND vias, one of them near the top edge.
+- GND stitching (46 vias, 0.6/0.3 mm, tented): a GND via about 1 mm from each USB via (one at
+  2.3 mm, the closest that fits below the module), a 1.5 mm row along the top edge and the
+  module's sides (HWDG §1.4.7), and a 4 mm grid elsewhere. Added by script where a via fits
+  inside both pours clear of pads, courtyards and the M3 screw heads; DRC-checked.
 - +3V3 to U4 runs on B.Cu alongside CAN_TX, so the two make one slot in the bottom pour rather
   than two; keep that pairing if either moves.
 - USB D+/D- together, short, as few vias as possible (HWDG §1.4.8).
