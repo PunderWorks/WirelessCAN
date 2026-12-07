@@ -7,6 +7,12 @@
 		(legacy_teardrops no)
 	)
 	(paper "A4")
+	(title_block
+		(title "WirelessCAN")
+		(date "2026-12-06")
+		(rev "1.0")
+		(company "PunderWorks")
+	)
 	(layers
 		(0 "F.Cu" signal)
 		(2 "B.Cu" signal)
@@ -5704,6 +5710,18 @@
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "417b7ff6-3568-4c54-89b0-a05bb3253fa0")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "LCSC" "C7519"
+			(at 0 -2 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "8891213f-aa13-4961-9c55-9f25867b09a2")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -27511,6 +27529,28 @@
 			)
 		)
 	)
+	(gr_text "+"
+		(at 116.4 103.8 0)
+		(layer "F.SilkS")
+		(uuid "fe7e93d4-84bb-4a72-8326-44ae93cf075b")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.2)
+			)
+		)
+	)
+	(gr_text "−"
+		(at 116.4 107.6 0)
+		(layer "F.SilkS")
+		(uuid "1a3bd621-b2bd-46db-847b-51b127a5c071")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.2)
+			)
+		)
+	)
 	(gr_text "github.com/PunderWorks/WirelessCAN"
 		(at 115.3 124.9 0)
 		(layer "B.SilkS")
@@ -31227,26 +31267,4 @@
 		)
 	)
 	(embedded_fonts no)
-	(gr_text "+"
-		(at 116.4 103.8 0)
-		(layer "F.SilkS")
-		(uuid "fe7e93d4-84bb-4a72-8326-44ae93cf075b")
-		(effects
-			(font
-				(size 1.2 1.2)
-				(thickness 0.2)
-			)
-		)
-	)
-	(gr_text "−"
-		(at 116.4 107.6 0)
-		(layer "F.SilkS")
-		(uuid "1a3bd621-b2bd-46db-847b-51b127a5c071")
-		(effects
-			(font
-				(size 1.2 1.2)
-				(thickness 0.2)
-			)
-		)
-	)
 )
