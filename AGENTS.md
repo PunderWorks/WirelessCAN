@@ -48,6 +48,10 @@ The electrical design is Stackup KDL, not KiCad schematics (there are none). Har
 - Export the purchasing BOM with
   `stackup bom PCB/stackup/board.kdl --locked -o wirelesscan-bom.csv`. Keep `value=`
   human-readable; put exact purchasing choices in `manufacturer=`, `mpn=` and distributor fields.
+- Production files live in `PCB/production/{bom,gerbers,placement,jlcpcb,misc}`, the layout
+  Amidala and SnipsControllers use. Regenerate them all with
+  `python3 scripts/pcb/export_production.py` (see "Regenerating production files" in
+  `PCB/README.md`) after syncing the PCB, and commit them with the change.
 
 ## Firmware (once it exists)
 

@@ -1,5 +1,10 @@
 # Wireless CAN
 
+<p align="center">
+  <img src="PCB/assets/WirelessCAN-v1-front.png" alt="WirelessCAN v1.0, front: the WAGO 5 V terminal top left with + and - marked, the ESP32-C3 module top right with its antenna past the board edge, the CAN transceiver and two JST-XH CAN connectors along the bottom left, and the USB-C port and BOOT button bottom right" width="49%">
+  <img src="PCB/assets/WirelessCAN-v1-rear.png" alt="WirelessCAN v1.0, back: the PunderWorks logo, a QR code and github.com/PunderWorks/WirelessCAN" width="49%">
+</p>
+
 A small board that carries CAN bus traffic over the air. Each board sits on a local CAN bus,
 listens to its frames, and forwards them to the other boards over ESP-NOW, which put them back on
 their own buses. Two droid sections, or a droid and a remote station, can then share one logical

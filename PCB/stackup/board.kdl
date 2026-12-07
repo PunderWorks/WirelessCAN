@@ -107,7 +107,7 @@ design wirelesscan {
     place pull-down R_CC2 node=usb.CC2 rail=ldo.out value="5.1kΩ" note="USB-C Rd, sink"
     nc usb.SBU1 usb.SBU2 note="USB 2.0 only"
 
-    place usblc6 U_ESD package=sot23-6
+    place usblc6 U_ESD package=sot23-6 lcsc=C7519
     circuit usb.VBUS U_ESD.VBUS
 
     place resistor R_DP value="22Ω" intent=series note="USB D+ series, near the module"
