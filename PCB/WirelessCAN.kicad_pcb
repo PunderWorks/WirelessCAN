@@ -2220,7 +2220,7 @@
 				(xyz 1 1 1)
 			)
 			(rotate
-				(xyz 90 0 0)
+				(xyz -90 0 0)
 			)
 		)
 	)
@@ -5138,15 +5138,15 @@
 			(uuid "fe8740ac-a778-47bf-b9f8-7ae69fbfbb69")
 		)
 		(embedded_fonts no)
-		(model "${KICAD10_3DMODEL_DIR}/Connector_USB.3dshapes/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"
+		(model "${KIPRJMOD}/libraries/3dmodels/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"
 			(offset
-				(xyz 0 0 0)
+				(xyz 0 -1.05 0)
 			)
 			(scale
 				(xyz 1 1 1)
 			)
 			(rotate
-				(xyz 0 0 0)
+				(xyz 0 0 180)
 			)
 		)
 	)
@@ -27490,7 +27490,7 @@
 		)
 	)
 	(gr_text "BOOT"
-		(at 132 119.6 0)
+		(at 131.6 122.6 0)
 		(layer "F.SilkS")
 		(uuid "0c483307-17ab-4c4c-8b97-861a2dd75869")
 		(effects
