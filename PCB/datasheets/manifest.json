@@ -23,6 +23,13 @@
     "sha256": "b53790a43866afb431ecc121d1b73d514aea1bf4934906f2eab630310528b1e0",
     "url": "https://www.espressif.com/sites/default/files/documentation/esp32-c3-mini-1_datasheet_en.pdf"
   },
+  "HRO-TYPE-C-31-M-12": {
+    "fetched": "2026-12-06",
+    "file": "HRO-TYPE-C-31-M-12.pdf",
+    "note": "downloaded by hand in a browser (site blocks automated fetches); HRO drawing L10435, new mold (新模); saved as TYPE-C-31-M-12(新模L10435).pdf",
+    "sha256": "5c7708569eb96455367da5eaf6918544a2a75ba266acb4e19cad0d9d5718b489",
+    "url": "https://omo-oss-file.thefastfile.com/portal-saas/new2023011311465142457/cms/file/95f41c83-14fa-41cb-9f86-8d6a717317e5.pdf"
+  },
   "JST-XH": {
     "fetched": "2026-11-05",
     "file": "JST-XH.pdf",

@@ -112,6 +112,18 @@ ESP32-C3 datasheet Table 2-1; strap roles from module Table 4-3.
 hanging off the top edge, WAGO on the left edge, CAN connectors and USB-C on the bottom edge, and
 three M3 holes. Parts have since been moved by hand. Move parts in KiCad; don't rerun the script.
 
+**USB-C position (checked 2026-12-06 against HRO's drawing).** J2 uses KiCad's stock footprint,
+which cites HRO's 2018 drawing; `datasheets/HRO-TYPE-C-31-M-12.pdf` is the 2020 new-mold drawing
+(rev A). Against it, the pin map, pad order, signal pads (8 × 0.30 mm at 0.50 mm pitch), pegs
+(5.78 mm) and shell slots (8.65 × 4.18 mm) match. The four 0.60 mm power pads sit 0.05 mm further
+out (±2.45/±3.25 mm against ±2.40/±3.20 mm, within the drawing's ±0.05 mm layout tolerance), and
+the pads are 1.45 mm long where HRO draws 1.14 mm: they still cover the whole foot, with a longer
+toe. The front shell slots are 1.2 mm long where HRO draws 1.4 mm; the front legs are 0.80 mm, so
+they fit. HRO puts the board edge 5.79 mm in front of the pegs, so the receptacle overhangs the
+edge by about 0.48 mm and a plug's overmold doesn't hit the board before it seats. J2 was 0.71 mm
+too far back (6.50 mm, face 0.2 mm behind the edge) and has been moved to 5.79 mm. Keep it
+there: the footprint carries no board-edge marker, so nothing else catches it.
+
 ### Stackup
 
 Two layers, 1.6 mm FR4, 1 oz copper, with a GND pour on each side (islands removed on fill).
@@ -246,11 +258,6 @@ scripts/pcb`, run in CI). Commit `production/` with the change it came from.
 
 ## Open
 
-- The HRO TYPE-C-31-M-12 drawing isn't in `datasheets/`: LCSC and HRO's file host both refuse
-  scripted downloads. HRO links it from en.krhro.com (product TYPE-C-31-M-12); download it in a
-  browser, add it to `datasheets/`, and compare J2's pads, NPTH pegs and shell slots with it
-  (`footprint_geometry.py`). The footprint is KiCad's stock one and the 3D model is LCSC's; neither
-  has been checked against HRO's drawing yet.
 - Bench checklist (first board): current-limited supply, VSYS and +3V3 with and without USB
   plugged in, no back-feed into a USB host with only the WAGO powered; EN rise; USB enumeration
   and flashing without SW1; SW1 recovery; CAN at 500 kbit/s and 1 Mbit/s with the terminator
