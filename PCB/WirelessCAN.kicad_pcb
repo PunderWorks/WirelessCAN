@@ -9560,7 +9560,7 @@
 	(footprint "PunderWorks_Logo_10mm"
 		(layer "B.Cu")
 		(uuid "3fc15837-8d0f-4893-97e4-d917e615853f")
-		(at 120 113 180)
+		(at 119.5 113 180)
 		(descr "Silkscreen logo from PunderWorks-black.png, 10 x 7.35 mm. Board-only, no pads; flip to place on the back.")
 		(tags "logo silkscreen")
 		(property "Reference" "LOGO**"
@@ -27535,6 +27535,18 @@
 			(justify mirror)
 		)
 	)
+	(barcode
+		(at 116.7 122.7 0)
+		(layer "B.SilkS")
+		(size 6.2 6.2)
+		(text "HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN")
+		(text_height 1)
+		(type qr)
+		(ecc_level L)
+		(hide yes)
+		(knockout no)
+		(uuid "16e52d00-2927-4ba9-9f04-fa53bf5b97e4")
+	)
 	(segment
 		(start 133.7 108.5)
 		(end 133.7 105.55)
@@ -28184,14 +28196,6 @@
 		(uuid "3c833920-0776-4437-b343-e55dde36c17a")
 	)
 	(via
-		(at 118 113.5)
-		(size 0.6)
-		(drill 0.3)
-		(layers "F.Cu" "B.Cu")
-		(net "GND")
-		(uuid "40cd5c08-02f2-48c0-8cca-800392b179e5")
-	)
-	(via
 		(at 106.5 122)
 		(size 0.6)
 		(drill 0.3)
@@ -28294,14 +28298,6 @@
 		(layers "F.Cu" "B.Cu")
 		(net "GND")
 		(uuid "9237d78c-1b54-4955-bd92-175805e27150")
-	)
-	(via
-		(at 118 110)
-		(size 0.6)
-		(drill 0.3)
-		(layers "F.Cu" "B.Cu")
-		(net "GND")
-		(uuid "94879431-760c-4438-ac4b-c58096849fbd")
 	)
 	(via
 		(at 118.8 101.2)

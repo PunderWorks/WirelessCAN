@@ -135,7 +135,7 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
   plane and shield, the guide's two-layer rule is written for chip-down designs ("no official
   two-layer modules"), and nothing crosses under the module or near the antenna end. Keep it
   that way.
-- GND stitching (46 vias, 0.6/0.3 mm, tented): a GND via about 1 mm from each USB via (one at
+- GND stitching (44 vias, 0.6/0.3 mm, tented): a GND via about 1 mm from each USB via (one at
   2.3 mm, the closest that fits below the module), a 1.5 mm row along the top edge and the
   module's sides (HWDG §1.4.7), and a 4 mm grid elsewhere. Added by script where a via fits
   inside both pours clear of pads, courtyards and the M3 screw heads; DRC-checked.
@@ -148,7 +148,10 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
 
 Silkscreen: reference designators are hidden on the mounting holes (H1-H3), the BOM-only shunt
 SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module. Their names
-stay on F.Fab for the assembly drawing. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
+stay on F.Fab for the assembly drawing. The back carries the 10 mm PunderWorks logo and a QR code
+(6.2 mm, KiCad barcode item, ECC L) for `HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN`, upper case so
+it encodes alphanumeric and stays small, as on DroidCANBridge. Both sit clear of vias and
+through-hole pads, so no drill hole cuts the artwork; keep it that way if vias move. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
 outlines run off the board edge, where the fab clips them.
 
 DRC (routed): 0 violations, 0 unconnected pads. `WirelessCAN.kicad_dru` connects the module's GND
