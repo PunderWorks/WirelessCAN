@@ -154,9 +154,13 @@ starved thermals.
 - C5 and C4 as close to module pin 3 as possible; C2 close to U1 VIN.
 - CANH/CANL routed together.
 
+Silkscreen: reference designators are hidden on the mounting holes (H1-H3), the BOM-only shunt
+SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module. Their names
+stay on F.Fab for the assembly drawing. `WirelessCAN.kicad_dru` lets the module, USB-C and WAGO
+outlines run off the board edge, where the fab clips them.
+
 DRC with no routing or vias: 0 courtyard, clearance or edge-clearance errors. Unconnected items
-and isolated-copper warnings on the inner planes remain until the vias are in, as do silkscreen
-warnings from the auto-placed reference designators.
+and isolated-copper warnings on the inner planes remain until the vias are in.
 
 ## Open
 
