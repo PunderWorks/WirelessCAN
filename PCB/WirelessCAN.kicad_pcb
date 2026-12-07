@@ -6908,7 +6908,7 @@
 		(property "Reference" "R9"
 			(at 2.49825 0 0)
 			(layer "F.SilkS")
-			(uuid "c38a31c3-e32c-4bd0-9ca3-948bf9665818")
+			(uuid "e4cc82c1-b943-4aee-ae2a-9b288e008658")
 			(effects
 				(font
 					(size 1 1)
@@ -6919,7 +6919,7 @@
 		(property "Value" "120Ω"
 			(at 0 1.65 90)
 			(layer "F.Fab")
-			(uuid "dbccce66-6850-4d40-879b-1612d70a03f0")
+			(uuid "4da762a0-ce16-4b0a-a892-24bd75e9f077")
 			(effects
 				(font
 					(size 1 1)
@@ -6931,7 +6931,7 @@
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "bd3eb52c-1b80-4bc3-a4bd-5ed909e6f344")
+			(uuid "72bb5165-6f52-40be-bc7c-4a31e2442f9f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6942,7 +6942,7 @@
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "78f929c8-7b36-4e80-901f-ec8f789a879e")
+			(uuid "ae74bb1b-2931-4133-9dbd-0b28becab765")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9560,7 +9560,7 @@
 	(footprint "PunderWorks_Logo_14mm"
 		(layer "B.Cu")
 		(uuid "795d4002-afc0-41fa-88f1-0008c8d400cb")
-		(at 120 112.5 180)
+		(at 123.9 112.1 180)
 		(descr "Silkscreen logo from PunderWorks-black.png, 14 x 10.29 mm. Board-only, no pads; flip to place on the back.")
 		(tags "logo silkscreen")
 		(property "Reference" "LOGO**"
@@ -27511,22 +27511,10 @@
 			)
 		)
 	)
-	(gr_text "+5V"
-		(at 114 104 0)
+	(gr_text "github.com/PunderWorks/WirelessCAN"
+		(at 115.3 124.9 0)
 		(layer "B.SilkS")
-		(uuid "7a4c0b15-b787-41a4-af65-56c805ac75f7")
-		(effects
-			(font
-				(size 1 1)
-				(thickness 0.15)
-			)
-			(justify mirror)
-		)
-	)
-	(gr_text "GND"
-		(at 114 107.5 0)
-		(layer "B.SilkS")
-		(uuid "2bb5f6e1-d1af-493f-8e4c-87a01a0c2fc4")
+		(uuid "fcaa3301-cb19-4305-8f0b-947409ebcd98")
 		(effects
 			(font
 				(size 1 1)
@@ -27536,7 +27524,7 @@
 		)
 	)
 	(barcode
-		(at 116.7 122.7 0)
+		(at 114.9 119.9 0)
 		(layer "B.SilkS")
 		(size 6.2 6.2)
 		(text "HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN")
@@ -28212,7 +28200,7 @@
 		(uuid "469717aa-f467-485e-b328-f9a6e73d08d4")
 	)
 	(via
-		(at 118 118)
+		(at 120 118.9)
 		(size 0.6)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
@@ -31239,4 +31227,26 @@
 		)
 	)
 	(embedded_fonts no)
+	(gr_text "+"
+		(at 116.4 103.8 0)
+		(layer "F.SilkS")
+		(uuid "fe7e93d4-84bb-4a72-8326-44ae93cf075b")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.2)
+			)
+		)
+	)
+	(gr_text "−"
+		(at 116.4 107.6 0)
+		(layer "F.SilkS")
+		(uuid "1a3bd621-b2bd-46db-847b-51b127a5c071")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.2)
+			)
+		)
+	)
 )

@@ -148,7 +148,9 @@ in git history (commit "Route most of the board and clean up the silkscreen (4-l
 
 Silkscreen: reference designators are hidden on the mounting holes (H1-H3), the BOM-only shunt
 SH1 (drawn over J5), and C1 and C4, which have no room between H3 and the module. Their names
-stay on F.Fab for the assembly drawing. The back carries the 14 mm PunderWorks logo (as on DroidCANBridge and DroidPowerSense) and a QR code
+stay on F.Fab for the assembly drawing. J1's polarity is marked on the front, "+" and "−" (1.2 mm)
+just right of the WAGO beside its + and − rows, where they stay visible with the terminal fitted
+and wired. The back carries the 14 mm PunderWorks logo (as on DroidCANBridge and DroidPowerSense) and a QR code
 (6.2 mm, KiCad barcode item, ECC L) for `HTTPS://GITHUB.COM/PUNDERWORKS/WIRELESSCAN`, upper case so
 it encodes alphanumeric and stays small, as on DroidCANBridge. The QR code sits clear of vias
 and through-hole pads so no drill hole breaks it up; keep it that way if vias move. The logo
