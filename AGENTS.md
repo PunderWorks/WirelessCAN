@@ -20,6 +20,8 @@ changing the hardware, and add to it rather than re-deciding something already s
   (`WirelessCAN.*`) lives beside them.
 - `src/` (with `include/` and `test/` once they exist) — firmware (PlatformIO, ESP32). Not
   started yet.
+- `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL
+  exported from it).
 - `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
   once routing has started).
 - `ci/` — the Cargo-locked Stackup CLI (`ci/stackup/`), the PCB sync check and the KiCad
