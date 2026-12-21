@@ -1,5 +1,5 @@
-//! State the tasks share: the gateway, the CAN status, and the signals that wake the transmit
-//! paths. Every lock is a short critical section that never awaits.
+//! State the tasks share: the board (gateway and node), the CAN status, and the signals that wake
+//! the transmit paths. Every lock is a short critical section that never awaits.
 
 use core::cell::RefCell;
 
@@ -7,13 +7,13 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
+use wcan_core::board::Board;
 use wcan_core::console::WireStatus;
-use wcan_core::gateway::Gateway;
 
 type Shared<T> = Mutex<CriticalSectionRawMutex, RefCell<T>>;
 
-/// The forwarding logic; `None` while the board is off the air (not set up yet).
-static GATEWAY: Shared<Option<Gateway>> = Mutex::new(RefCell::new(None));
+/// The forwarding logic and the board's node; `None` only until `main` installs it.
+static BOARD: Shared<Option<Board>> = Mutex::new(RefCell::new(None));
 static WIRE: Shared<WireStatus> = Mutex::new(RefCell::new(WireStatus {
     frames_rx: 0,
     frames_tx: 0,
@@ -32,13 +32,13 @@ pub fn now_us() -> u64 {
     Instant::now().as_micros()
 }
 
-pub fn install_gateway(gateway: Gateway) {
-    GATEWAY.lock(|g| *g.borrow_mut() = Some(gateway));
+pub fn install_board(board: Board) {
+    BOARD.lock(|b| *b.borrow_mut() = Some(board));
 }
 
-/// Runs `f` on the gateway, if the board is on the air.
-pub fn with_gateway<R>(f: impl FnOnce(&mut Gateway) -> R) -> Option<R> {
-    GATEWAY.lock(|g| g.borrow_mut().as_mut().map(f))
+/// Runs `f` on the board, once it's installed.
+pub fn with_board<R>(f: impl FnOnce(&mut Board) -> R) -> Option<R> {
+    BOARD.lock(|b| b.borrow_mut().as_mut().map(f))
 }
 
 pub fn with_wire<R>(f: impl FnOnce(&mut WireStatus) -> R) -> R {

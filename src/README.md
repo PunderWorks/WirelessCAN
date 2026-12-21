@@ -28,11 +28,13 @@ Then, on every board:
 set network_id new          # on the first board only; then copy its ID to the others:
 set network_id 0x1A2B3C4D
 set channel 1               # Amidala's soft AP channel
-set node_id 40              # 40-49, a different one per board
+set node_id 40              # 40-49, a different one per board; the board's DroneCAN node
 peer add 02:xx:xx:xx:xx:xx  # every other board in the droid (and Amidala, once it joins)
 save
 reboot
 ```
 
-`stats` shows the link: frames each way, drops, echoes and every peer's state. The settings and
+`stats` shows the link (frames each way, drops, echoes and every peer's state) and the node's
+state and health. On the bus, each board publishes NodeStatus and `punderworks.wireless.LinkStatus`
+once a second and answers GetNodeInfo. The settings and
 their checks are in [docs/firmware.md](../docs/firmware.md#network-setup-and-config).

@@ -6,7 +6,8 @@
 
 use core::fmt::{self, Write};
 
-use crate::gateway::Gateway;
+use crate::board::Board;
+use crate::node::State;
 use crate::peers::Mac;
 use crate::protocol::Role;
 use crate::settings::{BATCH_US, Bitrate, CHANNELS, PhyRate, Settings, SettingsError};
@@ -393,10 +394,11 @@ pub struct WireStatus {
 /// The `stats` report.
 pub fn write_stats(
     out: &mut impl Write,
-    gw: &Gateway,
+    board: &Board,
     wire: &WireStatus,
     now_us: u64,
 ) -> fmt::Result {
+    let gw = board.gateway();
     let s = gw.stats();
     let online = gw.peers().filter(|p| p.is_online(now_us)).count();
     let total = gw.peers().count();
@@ -426,6 +428,25 @@ pub fn write_stats(
         "echoes {} foreign {} rejected {}",
         s.loop_suspect, s.packets_foreign, s.packets_rejected
     )?;
+    match board.node() {
+        Some(n) => {
+            let state = match n.state() {
+                State::Listening => "listening",
+                State::Online => "online",
+                State::IdConflict => "STOPPED: another node has this ID",
+            };
+            let c = board.condition(now_us);
+            let health = if c.bus_off {
+                "error"
+            } else if c.degraded {
+                "warning"
+            } else {
+                "ok"
+            };
+            writeln!(out, "node {} {state}, health {health}", n.id())?;
+        }
+        None => writeln!(out, "node none")?,
+    }
     for p in gw.peers() {
         let role = match p.role {
             Some(Role::Gateway) => "gateway",
@@ -456,7 +477,9 @@ pub fn write_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::Config;
+    use crate::gateway::{Config, Gateway};
+    use crate::node::{Identity, LISTEN_US, NAME, Node};
+    use pundercan::update::descriptor::AppDescriptor;
 
     const CTX: Context = Context {
         mac: [0x02, 0, 0, 0, 0, 0xAA],
@@ -656,10 +679,33 @@ mod tests {
             ..WireStatus::default()
         };
         let mut out = String::new();
-        write_stats(&mut out, &gw, &wire, 2_000_000).unwrap();
+        let board = Board::new(Gateway::new(config, &[peer], 0).unwrap(), None, 1);
+        write_stats(&mut out, &board, &wire, 2_000_000).unwrap();
         assert!(out.starts_with("uptime 2 s, peers online 0/1\n"));
         assert!(out.contains("wire: rx 5 tx 0"));
         assert!(out.contains("BUS OFF"));
         assert!(out.contains("peer 02:00:00:00:00:01 unheard node 0 offline"));
+        assert!(out.contains("node none\n"));
+
+        let identity = Identity {
+            descriptor: AppDescriptor::new(NAME, 1, 0, 0, 0, 1, 0, 0),
+            hardware: (1, 0),
+            unique_id: [0; 16],
+        };
+        let mut board = Board::new(gw, Some(Node::new(40, identity, 0)), 1);
+        let line = |b: &Board, now| {
+            let mut out = String::new();
+            write_stats(&mut out, b, &wire, now).unwrap();
+            out.lines()
+                .find(|l| l.starts_with("node"))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(line(&board, 0), "node 40 listening, health ok");
+        board.tick(LISTEN_US, false);
+        assert_eq!(line(&board, LISTEN_US), "node 40 online, health ok");
+        assert_eq!(line(&board, 6_000_000), "node 40 online, health warning");
+        board.tick(6_000_000, true);
+        assert_eq!(line(&board, 6_000_000), "node 40 online, health error");
     }
 }

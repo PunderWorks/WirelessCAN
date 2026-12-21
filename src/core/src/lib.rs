@@ -12,11 +12,13 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod air_queue;
+pub mod board;
 pub mod build_info;
 pub mod console;
 pub mod frame;
 pub mod gateway;
 pub mod loop_detect;
+pub mod node;
 pub mod peers;
 pub mod protocol;
 mod ring;

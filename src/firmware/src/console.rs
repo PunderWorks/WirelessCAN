@@ -10,7 +10,7 @@ use esp_println::print;
 use wcan_core::console::{Action, Console, Context, LineBuffer, write_stats};
 use wcan_core::settings::Settings;
 
-use crate::shared::{now_us, with_gateway, with_wire};
+use crate::shared::{now_us, with_board, with_wire};
 use crate::storage::Storage;
 
 struct Out;
@@ -56,14 +56,12 @@ pub async fn run(
                 Action::Stats => {
                     let wire = with_wire(|w| *w);
                     let now = now_us();
-                    let printed = with_gateway(|g| write_stats(&mut Out, g, &wire, now));
-                    if printed.is_none() {
-                        let _ = writeln!(
-                            Out,
-                            "off the air (set network_id and a peer); wire rx {} tx {}",
-                            wire.frames_rx, wire.frames_tx
-                        );
-                    }
+                    with_board(|b| {
+                        if !b.on_the_air() {
+                            let _ = writeln!(Out, "off the air (set network_id and a peer)");
+                        }
+                        let _ = write_stats(&mut Out, b, &wire, now);
+                    });
                 }
             }
         }

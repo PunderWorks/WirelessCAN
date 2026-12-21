@@ -17,7 +17,7 @@ use pundercan::dronecan::bit_timing::{ESP32_TWAI_1M, ESP32_TWAI_500K, TwaiTiming
 use wcan_core::frame::Frame;
 use wcan_core::settings::Bitrate;
 
-use crate::shared::{AIR_READY, WIRE_READY, now_us, with_gateway, with_wire};
+use crate::shared::{AIR_READY, WIRE_READY, now_us, with_board, with_wire};
 
 /// PunderCAN's TWAI timing (80 % sample point) for the configured bit rate.
 pub fn baud_rate(bitrate: Bitrate) -> BaudRate {
@@ -83,8 +83,10 @@ async fn receive(rx: &mut TwaiRx<'static, Async>) {
             Ok(f) => {
                 let Some(frame) = from_twai(&f) else { continue };
                 with_wire(|w| w.frames_rx = w.frames_rx.wrapping_add(1));
-                with_gateway(|g| g.on_wire_frame(frame, now_us()));
+                with_board(|b| b.on_wire_frame(frame, now_us()));
+                // The frame goes to the air, and the node's answer to a request also to the wire.
                 AIR_READY.signal(());
+                WIRE_READY.signal(());
             }
             Err(e) => warn!("CAN receive: {e:?}"),
         }
@@ -95,7 +97,7 @@ async fn receive(rx: &mut TwaiRx<'static, Async>) {
 async fn transmit(tx: &mut TwaiTx<'static, Async>) {
     loop {
         let frame = loop {
-            if let Some(f) = with_gateway(|g| g.next_wire_frame(now_us())).flatten() {
+            if let Some(f) = with_board(|b| b.gateway_mut().next_wire_frame(now_us())).flatten() {
                 break f;
             }
             WIRE_READY.wait().await;
