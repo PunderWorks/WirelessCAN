@@ -1,15 +1,19 @@
 //! The board's own DroneCAN node (docs/firmware.md, "The gateway's DroneCAN node"): NodeStatus
-//! and LinkStatus once a second, and GetNodeInfo answered. Built on PunderCAN's crate.
+//! and LinkStatus once a second, GetNodeInfo answered, and firmware updates over CAN through an
+//! [`Updater`]. Built on PunderCAN's crate.
 //!
 //! Like PunderCAN's C++ node, it listens before it talks: for 1.5 s after starting it only
 //! receives, and a NodeStatus from its own ID in that time (or later, with an uptime more than a
 //! second off its own) means another node has the ID. It then stops transmitting until restarted.
 
 use pundercan::dronecan::frame::{Frame as CanFrame, Header, TransferKind, priority};
-use pundercan::dronecan::node::node_info;
+use pundercan::dronecan::node::{node_info, with_update};
 use pundercan::dronecan::rx::Reassembler;
 use pundercan::dronecan::signature_for;
 use pundercan::dronecan::tx::{TransferId, frames};
+use pundercan::dronecan::types::file::{
+    BeginFirmwareUpdate, BeginFirmwareUpdateRequest, BeginFirmwareUpdateResponse, GetInfo, Read,
+};
 use pundercan::dronecan::types::protocol::{
     GetNodeInfo, GetNodeInfoResponse, Health, NodeStatus, mode,
 };
@@ -18,6 +22,20 @@ use pundercan::dronecan::types::{Message, Payload, Service};
 use pundercan::update::descriptor::AppDescriptor;
 
 use crate::frame::Frame;
+use crate::update::{Bus, FlashOp, Request, Updater};
+
+/// The largest transfer the node reassembles: a `file.Read` response.
+const RX_CAPACITY: usize = max(
+    <<Read as Service>::Response as Payload>::MAX_SIZE,
+    max(
+        <BeginFirmwareUpdateRequest as Payload>::MAX_SIZE,
+        <<GetInfo as Service>::Response as Payload>::MAX_SIZE,
+    ),
+);
+
+const fn max(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
 
 /// The name GetNodeInfo reports, which firmware images are matched on.
 pub const NAME: &str = "com.punderworks.wirelesscan";
@@ -72,12 +90,14 @@ pub struct Node {
     identity: Identity,
     state: State,
     started_us: u64,
-    rx: Reassembler<2, 8>,
+    rx: Reassembler<3, RX_CAPACITY>,
     status_tid: TransferId,
     link_tid: TransferId,
     next_status_us: u64,
     /// NodeStatus frames from our own ID that matched our uptime (echoes), for the log.
     own_echoes: u32,
+    /// Firmware updates; `None` where the firmware can't write flash.
+    updater: Option<Updater>,
 }
 
 impl Node {
@@ -92,7 +112,18 @@ impl Node {
             link_tid: TransferId::new(0),
             next_status_us: now_us + LISTEN_US,
             own_echoes: 0,
+            updater: None,
         }
+    }
+
+    /// Lets the node take firmware updates.
+    pub fn with_updater(mut self, updater: Updater) -> Self {
+        self.updater = Some(updater);
+        self
+    }
+
+    pub fn updater(&self) -> Option<&Updater> {
+        self.updater.as_ref()
     }
 
     pub fn id(&self) -> u8 {
@@ -112,6 +143,15 @@ impl Node {
     }
 
     fn status(&self, now_us: u64, c: &Condition) -> NodeStatus {
+        let now_ms = now_us / 1000;
+        let (updating, failed) = self
+            .updater
+            .as_ref()
+            .map_or((false, false), |u| (u.in_progress(), u.warning(now_ms)));
+        with_update(self.plain_status(now_us, c), updating, failed)
+    }
+
+    fn plain_status(&self, now_us: u64, c: &Condition) -> NodeStatus {
         NodeStatus {
             uptime_sec: self.uptime_s(now_us),
             health: if c.bus_off {
@@ -127,7 +167,8 @@ impl Node {
         }
     }
 
-    /// A frame seen on the bus, from the wire or the air. Answers GetNodeInfo through `out`.
+    /// A frame seen on the bus, from the wire or the air. Answers GetNodeInfo and
+    /// BeginFirmwareUpdate through `out`.
     pub fn on_frame(&mut self, f: &Frame, now_us: u64, c: &Condition, out: &mut dyn FnMut(Frame)) {
         if !f.is_extended() || f.is_remote() || f.payload().is_empty() {
             return;
@@ -140,8 +181,24 @@ impl Node {
             signature_for(
                 h,
                 TransferKind::Request,
-                &[(GetNodeInfo::ID as u16, GetNodeInfo::SIGNATURE)],
+                &[
+                    (GetNodeInfo::ID as u16, GetNodeInfo::SIGNATURE),
+                    (
+                        BeginFirmwareUpdate::ID as u16,
+                        BeginFirmwareUpdate::SIGNATURE,
+                    ),
+                ],
             )
+            .or_else(|| {
+                signature_for(
+                    h,
+                    TransferKind::Response,
+                    &[
+                        (GetInfo::ID as u16, GetInfo::SIGNATURE),
+                        (Read::ID as u16, Read::SIGNATURE),
+                    ],
+                )
+            })
             .or_else(|| {
                 signature_for(
                     h,
@@ -164,6 +221,47 @@ impl Node {
                     self.state = State::IdConflict;
                 } else {
                     self.own_echoes = self.own_echoes.wrapping_add(1);
+                }
+            }
+            TransferKind::Message => {
+                if let Some(u) = &mut self.updater {
+                    u.heard_node_status(header.source, now_us / 1000);
+                }
+            }
+            TransferKind::Response => {
+                let Some(u) = &mut self.updater else { return };
+                let id = header.data_type_id;
+                if id == GetInfo::ID as u16 {
+                    if let Ok(r) = <GetInfo as Service>::Response::decode(t.payload) {
+                        u.on_info(header.source, transfer_id, &r, now_us / 1000);
+                    }
+                } else if let Ok(r) = <Read as Service>::Response::decode(t.payload) {
+                    u.on_read(header.source, transfer_id, &r, now_us / 1000);
+                }
+            }
+            TransferKind::Request
+                if self.state == State::Online
+                    && header.data_type_id == BeginFirmwareUpdate::ID as u16 =>
+            {
+                let Ok(req) = BeginFirmwareUpdateRequest::decode(t.payload) else {
+                    return;
+                };
+                let resp = match &mut self.updater {
+                    Some(u) => u.begin(header.source, &req),
+                    None => BeginFirmwareUpdateResponse {
+                        error: BeginFirmwareUpdateResponse::ERROR_INVALID_MODE,
+                        optional_error_message: "updates unavailable".into(),
+                    },
+                };
+                let mut buf = [0u8; <BeginFirmwareUpdateResponse as Payload>::MAX_SIZE];
+                if let Some(n) = resp.encode(&mut buf) {
+                    emit(
+                        &Header::response_to(&header),
+                        transfer_id,
+                        BeginFirmwareUpdate::SIGNATURE,
+                        &buf[..n],
+                        out,
+                    );
                 }
             }
             TransferKind::Request if self.state == State::Online => {
@@ -230,6 +328,36 @@ impl Node {
         }
     }
 
+    /// The update's next flash op, sending its requests through `out` on the way. `bus_off` and
+    /// `tx_failed` (frames the controller failed to send since boot) tell the confirmer whether
+    /// the bus works.
+    pub fn poll_update(
+        &mut self,
+        now_us: u64,
+        bus_off: bool,
+        tx_failed: u32,
+        out: &mut dyn FnMut(Frame),
+    ) -> Option<FlashOp> {
+        let online = self.state == State::Online;
+        let bus = Bus {
+            online: online && !bus_off,
+            tx_failed,
+        };
+        let id = self.id;
+        self.updater.as_mut()?.poll(now_us / 1000, bus, &mut |r| {
+            if online {
+                send_request(id, r, out);
+            }
+        })
+    }
+
+    /// The flash op from [`Node::poll_update`] finished.
+    pub fn flash_done(&mut self, ok: bool, now_us: u64) {
+        if let Some(u) = &mut self.updater {
+            u.done(ok, now_us / 1000);
+        }
+    }
+
     /// When [`Node::tick`] next has something to do.
     pub fn next_deadline(&self) -> u64 {
         match self.state {
@@ -237,6 +365,38 @@ impl Node {
             State::Online => self.next_status_us,
             State::IdConflict => u64::MAX,
         }
+    }
+}
+
+fn send_request(id: u8, r: Request, out: &mut dyn FnMut(Frame)) {
+    let mut buf = [0u8; RX_CAPACITY];
+    let (server, transfer_id, service, signature, n) = match r {
+        Request::GetInfo {
+            server,
+            transfer_id,
+            request,
+        } => (
+            server,
+            transfer_id,
+            GetInfo::ID,
+            GetInfo::SIGNATURE,
+            request.encode(&mut buf),
+        ),
+        Request::Read {
+            server,
+            transfer_id,
+            request,
+        } => (
+            server,
+            transfer_id,
+            Read::ID,
+            Read::SIGNATURE,
+            request.encode(&mut buf),
+        ),
+    };
+    if let Some(n) = n {
+        let h = Header::request(priority::LOW, service, id, server);
+        emit(&h, transfer_id, signature, &buf[..n], out);
     }
 }
 
@@ -497,5 +657,227 @@ mod tests {
         );
         assert_eq!(n.state(), State::IdConflict);
         assert_eq!(n.id(), ME);
+    }
+
+    // --- Firmware updates ------------------------------------------------------------------------
+
+    use crate::update::{self, Updater, testing};
+    use pundercan::dronecan::types::Bytes;
+    use pundercan::dronecan::types::file::{
+        EntryType, Error as FileError, GetInfoRequest, GetInfoResponse, Path, ReadRequest,
+        ReadResponse,
+    };
+    use pundercan::update::image::CHIP_ID_ESP32C3;
+
+    const NEXT: u32 = 0x20_0000;
+
+    fn updating_node() -> Node {
+        let (u, _) = Updater::new(
+            update::board(true),
+            Some(update::slot(NEXT, 0x1F_0000)),
+            None,
+            0,
+        );
+        let mut n = Node::new(ME, identity(), 0).with_updater(u);
+        n.tick(LISTEN_US, &Condition::default(), link, &mut |_| {});
+        n
+    }
+
+    fn begin_request(to: u8) -> Vec<Frame> {
+        let req = BeginFirmwareUpdateRequest {
+            source_node_id: 0,
+            image_file_remote_path: Path {
+                path: "wcan.bin".into(),
+            },
+        };
+        let mut buf = [0u8; 256];
+        let n = req.encode(&mut buf).unwrap();
+        let h = Header::request(priority::LOW, BeginFirmwareUpdate::ID, AMIDALA, to);
+        frames(&h, 3, BeginFirmwareUpdate::SIGNATURE, &buf[..n])
+            .map(|f| Frame::data(f.id, true, f.data()).unwrap())
+            .collect()
+    }
+
+    fn begin(n: &mut Node, now: u64) -> Option<BeginFirmwareUpdateResponse> {
+        let mut out = Vec::new();
+        for f in begin_request(ME) {
+            n.on_frame(&f, now, &Condition::default(), &mut |fr| out.push(fr));
+        }
+        let got = transfers(
+            &out,
+            &[(
+                TransferKind::Response,
+                BeginFirmwareUpdate::ID as u16,
+                BeginFirmwareUpdate::SIGNATURE,
+            )],
+        );
+        got.first()
+            .map(|(_, p)| BeginFirmwareUpdateResponse::decode(p).unwrap())
+    }
+
+    /// Amidala as the file server: answers the node's requests from `image`.
+    struct Server {
+        rx: Rx<2, 256>,
+        image: Vec<u8>,
+    }
+
+    impl Server {
+        fn answer(&mut self, f: &Frame) -> Vec<Frame> {
+            let cf = CanFrame::new(f.id(), f.payload()).unwrap();
+            let sigs = [
+                (GetInfo::ID as u16, GetInfo::SIGNATURE),
+                (Read::ID as u16, Read::SIGNATURE),
+            ];
+            let Ok(Some(t)) = self
+                .rx
+                .accept(&cf, 0, |h| signature_for(h, TransferKind::Request, &sigs))
+            else {
+                return Vec::new();
+            };
+            let (h, tid) = (t.header, t.transfer_id);
+            let mut buf = [0u8; 300];
+            let (sig, n) = if h.data_type_id == GetInfo::ID as u16 {
+                GetInfoRequest::decode(t.payload).unwrap();
+                let r = GetInfoResponse {
+                    size: self.image.len() as u64,
+                    error: FileError::default(),
+                    entry_type: EntryType {
+                        flags: EntryType::FLAG_FILE | EntryType::FLAG_READABLE,
+                    },
+                };
+                (GetInfo::SIGNATURE, r.encode(&mut buf).unwrap())
+            } else {
+                let req = ReadRequest::decode(t.payload).unwrap();
+                let at = (req.offset as usize).min(self.image.len());
+                let end = (at + 256).min(self.image.len());
+                let r = ReadResponse {
+                    error: FileError::default(),
+                    data: Bytes::from_slice(&self.image[at..end]),
+                };
+                (Read::SIGNATURE, r.encode(&mut buf).unwrap())
+            };
+            assert_eq!((h.source, h.destination), (ME, AMIDALA));
+            frames(&Header::response_to(&h), tid, sig, &buf[..n])
+                .map(|f| Frame::data(f.id, true, f.data()).unwrap())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn takes_a_firmware_update_over_can() {
+        let mut n = updating_node();
+        let ok = begin(&mut n, 2_000_000).unwrap();
+        assert_eq!(ok.error, BeginFirmwareUpdateResponse::ERROR_OK);
+        assert!(n.updater().unwrap().in_progress());
+
+        // NodeStatus says so.
+        let out = collect(|o| n.tick(2_500_000, &Condition::default(), link, o));
+        let got = transfers(
+            &out,
+            &[(TransferKind::Message, NodeStatus::ID, NodeStatus::SIGNATURE)],
+        );
+        assert_eq!(
+            NodeStatus::decode(&got[0].1).unwrap().mode,
+            mode::SOFTWARE_UPDATE
+        );
+
+        let image = testing::image(CHIP_ID_ESP32C3, &app_descriptor((0, 3, 0), 7), 2000);
+        let mut server = Server {
+            rx: Rx::new(AMIDALA),
+            image: image.clone(),
+        };
+        let mut slot = vec![0xFFu8; 0x2000];
+        let mut now = 2_600_000;
+        let restarted = loop {
+            now += 1000;
+            assert!(
+                now < 10_000_000,
+                "stalled: {:?}",
+                n.updater().unwrap().failure()
+            );
+            let mut sent = Vec::new();
+            let op = n.poll_update(now, false, 0, &mut |f| sent.push(f));
+            for f in &sent {
+                for answer in server.answer(f) {
+                    n.on_frame(&answer, now, &Condition::default(), &mut |_| {});
+                }
+            }
+            match op {
+                None => continue,
+                Some(FlashOp::Erase { address }) => {
+                    let at = (address - NEXT) as usize;
+                    slot[at..at + 0x1000].fill(0xFF);
+                }
+                Some(FlashOp::Write { address, data, len }) => {
+                    let at = (address - NEXT) as usize;
+                    slot[at..at + len].copy_from_slice(&data[..len]);
+                }
+                Some(FlashOp::Activate { marker }) => {
+                    assert_eq!((marker.slot_address, marker.source_node), (NEXT, AMIDALA));
+                }
+                Some(FlashOp::Restart) => break true,
+                Some(other) => panic!("unexpected {other:?}"),
+            }
+            n.flash_done(true, now);
+        };
+        assert!(restarted);
+        assert_eq!(&slot[..image.len()], &image[..]);
+    }
+
+    #[test]
+    fn refuses_an_update_it_cannot_take() {
+        // No flash access: refused.
+        let mut n = online_node();
+        let r = begin(&mut n, 2_000_000).unwrap();
+        assert_eq!(r.error, BeginFirmwareUpdateResponse::ERROR_INVALID_MODE);
+        assert_eq!(r.optional_error_message.as_slice(), b"updates unavailable");
+        assert_eq!(n.poll_update(2_000_000, false, 0, &mut |_| panic!()), None);
+        n.flash_done(true, 2_000_000);
+        assert!(n.updater().is_none());
+
+        // Not answered while listening, nor when meant for another node.
+        let (u, _) = Updater::new(update::board(true), None, None, 0);
+        let mut quiet = Node::new(ME, identity(), 0).with_updater(u);
+        assert_eq!(begin(&mut quiet, 1000), None);
+        let mut n = updating_node();
+        let mut out = Vec::new();
+        for f in begin_request(43) {
+            n.on_frame(&f, 2_000_000, &Condition::default(), &mut |fr| out.push(fr));
+        }
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_new_image_is_confirmed_by_hearing_its_server() {
+        use pundercan::update::confirm::BootFacts;
+        use pundercan::update::marker::Marker;
+        let facts = BootFacts {
+            pending: true,
+            running_slot: 0x1_0000,
+            marker: Some(Marker {
+                slot_address: 0x1_0000,
+                source_node: AMIDALA,
+            }),
+        };
+        let (u, _) = Updater::new(update::board(true), None, Some(facts), 0);
+        let mut n = Node::new(ME, identity(), 0).with_updater(u);
+        let mut confirmed = None;
+        for s in 1..=30u64 {
+            let now = s * 1_000_000;
+            n.tick(now, &Condition::default(), link, &mut |_| {});
+            n.on_frame(
+                &node_status_from(AMIDALA, s as u32),
+                now,
+                &Condition::default(),
+                &mut |_| {},
+            );
+            if let Some(op) = n.poll_update(now, false, 0, &mut |_| {}) {
+                confirmed = Some((op, s));
+                break;
+            }
+        }
+        let (op, s) = confirmed.expect("confirmed");
+        assert_eq!(op, FlashOp::Confirm);
+        assert!(s <= 13, "after {s} s");
     }
 }

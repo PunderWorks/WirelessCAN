@@ -10,8 +10,7 @@ use esp_println::print;
 use wcan_core::console::{Action, Console, Context, LineBuffer, write_stats};
 use wcan_core::settings::Settings;
 
-use crate::shared::{now_us, with_board, with_wire};
-use crate::storage::Storage;
+use crate::shared::{STORAGE, now_us, with_board, with_wire};
 
 struct Out;
 
@@ -23,12 +22,7 @@ impl Write for Out {
 }
 
 #[embassy_executor::task]
-pub async fn run(
-    mut rx: UsbSerialJtagRx<'static, Async>,
-    mut storage: Option<Storage>,
-    settings: Settings,
-    mac: [u8; 6],
-) {
+pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>, settings: Settings, mac: [u8; 6]) {
     let mut console = Console::new(settings);
     let mut lines = LineBuffer::new();
     let mut buf = [0u8; 64];
@@ -47,7 +41,9 @@ pub async fn run(
             match console.run(line, &ctx, &mut Out) {
                 Action::None => {}
                 Action::Save => {
-                    let ok = storage
+                    let ok = STORAGE
+                        .lock()
+                        .await
                         .as_mut()
                         .is_some_and(|s| s.save(&console.staged).is_ok());
                     let _ = console.saved(ok, &mut Out);

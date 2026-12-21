@@ -5,9 +5,10 @@
 //!
 //! - [`can`]: the TWAI at the configured bit rate (CAN_TX IO6, CAN_RX IO7).
 //! - [`radio`]: ESP-NOW on the configured channel, once the board is set up.
-//! - [`node`]: the node's NodeStatus and LinkStatus, when it has a node ID.
+//! - [`node`]: the node's NodeStatus and LinkStatus, and firmware updates over CAN, when it has a
+//!   node ID.
 //! - [`console`]: the setup console on the USB-C port.
-//! - [`storage`]: the settings in flash.
+//! - [`storage`]: the settings, the OTA slots and the update marker in flash.
 //!
 //! Logs go to the module's USB-C (USB Serial/JTAG), shared with the console. Run it with
 //! `cargo flash`.
@@ -38,6 +39,7 @@ use wcan_core::console::MacFmt;
 use wcan_core::gateway::{self, Gateway};
 use wcan_core::node::{self as can_node, HARDWARE, Identity, Node};
 use wcan_core::settings::Settings;
+use wcan_core::update::{self, Updater};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -54,6 +56,8 @@ const VERSION: (u8, u8, u8) = (
     parse_u8(env!("CARGO_PKG_VERSION_PATCH")),
 );
 const COMMIT: u32 = parse_commit(env!("WCAN_VCS_COMMIT"));
+/// The bootloader was built with rollback (`build.rs`); without it, updates are refused.
+const ROLLBACK: bool = matches!(env!("WCAN_ROLLBACK").as_bytes(), b"true");
 
 /// esp-radio's buffers. The forwarding logic itself never allocates.
 const HEAP_BYTES: usize = 64 * 1024;
@@ -100,11 +104,34 @@ async fn main(spawner: Spawner) -> ! {
         None => Settings::default(),
     };
 
+    // Firmware updates: the slot an update would write, and whether the running image is new.
+    let now_ms = shared::now_us() / 1000;
+    let (slot, facts) = match storage.as_mut() {
+        Some(s) => (
+            s.next_slot()
+                .inspect_err(|e| warn!("no OTA slot, so no updates over CAN: {e:?}"))
+                .ok(),
+            s.boot_facts()
+                .inspect_err(|e| warn!("can't read the OTA state: {e:?}"))
+                .ok(),
+        ),
+        None => (None, None),
+    };
+    let (updater, clear) = Updater::new(update::board(ROLLBACK), slot, facts, now_ms);
+    if clear && let Some(Err(e)) = storage.as_mut().map(|s| s.clear_marker()) {
+        warn!("can't clear a stale update marker: {e:?}");
+    }
+    let pending = updater.confirming();
+    if pending {
+        info!("new image: confirming once it has worked on the bus");
+    }
+    *shared::STORAGE.lock().await = storage;
+
     // Console.
     match UsbSerialJtag::new(p.USB_DEVICE, p.GPIO19, p.GPIO18, UsbConfig::default()) {
         Ok(usb) => {
             let (rx, _tx) = usb.into_async().split();
-            spawner.spawn(console::run(rx, storage, settings, mac).unwrap());
+            spawner.spawn(console::run(rx, settings, mac).unwrap());
         }
         Err(e) => error!("USB console unavailable: {e:?}"),
     }
@@ -150,10 +177,20 @@ async fn main(spawner: Spawner) -> ! {
             unique_id,
         };
         info!("DroneCAN node {id}");
-        Node::new(id, identity, now)
+        Node::new(id, identity, now).with_updater(updater)
     });
     if node.is_none() {
         warn!("no DroneCAN node: set node_id on the console for NodeStatus and LinkStatus");
+        // Only a node takes updates, so an image pending without one has nothing to wait for.
+        if pending {
+            let mut storage = shared::STORAGE.lock().await;
+            if let Some(Err(e)) = storage.as_mut().map(|s| {
+                s.clear_marker()?;
+                s.set_running_valid(true)
+            }) {
+                error!("can't confirm the running image: {e:?}");
+            }
+        }
     }
 
     // The air. The board goes in before any task that uses it starts.

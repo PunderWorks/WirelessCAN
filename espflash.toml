@@ -1,0 +1,6 @@
+# espflash settings for `cargo flash` (run from the repo root). The bootloader has application
+# rollback enabled and the table has two OTA slots, for firmware updates over CAN: see
+# bootloader/README.md and docs/firmware.md ("Firmware update").
+[idf]
+bootloader = "bootloader/bootloader.bin"
+partition_table = "bootloader/partitions.csv"

@@ -16,7 +16,7 @@ use wcan_core::peers::{MAX_PEERS, Mac};
 use wcan_core::protocol::MAX_PAYLOAD;
 use wcan_core::settings::{PhyRate, Settings};
 
-use crate::shared::{AIR_READY, WIRE_READY, now_us, with_board};
+use crate::shared::{AIR_READY, NODE_READY, WIRE_READY, now_us, with_board};
 
 static CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
 
@@ -78,6 +78,7 @@ pub async fn receive(mut rx: EspNowReceiver) {
         // The frames go to the wire, and the node's answer to a request also to the air.
         WIRE_READY.signal(());
         AIR_READY.signal(());
+        NODE_READY.signal(());
     }
 }
 

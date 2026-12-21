@@ -444,6 +444,15 @@ pub fn write_stats(
                 "ok"
             };
             writeln!(out, "node {} {state}, health {health}", n.id())?;
+            if let Some(u) = n.updater() {
+                if u.confirming() {
+                    writeln!(out, "update: new image running, not confirmed yet")?;
+                } else if u.in_progress() {
+                    writeln!(out, "update: in progress, {} bytes received", u.received())?;
+                } else if let Some(why) = u.failure() {
+                    writeln!(out, "update: last one failed: {why:?}")?;
+                }
+            }
         }
         None => writeln!(out, "node none")?,
     }
@@ -707,5 +716,70 @@ mod tests {
         assert_eq!(line(&board, 6_000_000), "node 40 online, health warning");
         board.tick(6_000_000, true);
         assert_eq!(line(&board, 6_000_000), "node 40 online, health error");
+    }
+
+    #[test]
+    fn writes_the_update_state() {
+        use crate::update::{self, Updater};
+        use pundercan::dronecan::types::file::{BeginFirmwareUpdateRequest, Path};
+        use pundercan::update::confirm::BootFacts;
+        let gw = || {
+            let config = Config {
+                network_id: 1,
+                boot_id: 1,
+                node_id: 40,
+                sw_version: (0, 1),
+                batch_us: 1000,
+            };
+            Gateway::new(config, &[], 0).unwrap()
+        };
+        let identity = Identity {
+            descriptor: AppDescriptor::new(NAME, 1, 0, 0, 0, 1, 0, 0),
+            hardware: (1, 0),
+            unique_id: [0; 16],
+        };
+        let update_lines = |u: Updater| {
+            let board = Board::new(gw(), Some(Node::new(40, identity, 0).with_updater(u)), 1);
+            let mut out = String::new();
+            write_stats(&mut out, &board, &WireStatus::default(), 0).unwrap();
+            out.lines()
+                .filter(|l| l.starts_with("update"))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let slot = Some(update::slot(0x20_0000, 0x1F_0000));
+        let (idle, _) = Updater::new(update::board(true), slot, None, 0);
+        assert!(update_lines(idle).is_empty());
+
+        let facts = BootFacts {
+            pending: true,
+            running_slot: 0x1_0000,
+            marker: None,
+        };
+        let (confirming, _) = Updater::new(update::board(true), slot, Some(facts), 0);
+        assert_eq!(
+            update_lines(confirming),
+            ["update: new image running, not confirmed yet"]
+        );
+
+        let req = BeginFirmwareUpdateRequest {
+            source_node_id: 10,
+            image_file_remote_path: Path { path: "a".into() },
+        };
+        let (mut running, _) = Updater::new(update::board(true), slot, None, 0);
+        running.begin(10, &req);
+        assert_eq!(
+            update_lines(running),
+            ["update: in progress, 0 bytes received"]
+        );
+
+        let (mut failed, _) = Updater::new(update::board(true), slot, None, 0);
+        failed.begin(10, &req);
+        let mut now = 0;
+        while failed.in_progress() {
+            now += 100;
+            failed.poll(now, update::Bus::default(), &mut |_| {});
+        }
+        assert_eq!(update_lines(failed), ["update: last one failed: Timeout"]);
     }
 }

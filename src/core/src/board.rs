@@ -12,6 +12,7 @@ use crate::node::{Condition, Node};
 use crate::peers::Mac;
 use crate::protocol::{MAX_PAYLOAD, Role};
 use crate::ring::Ring;
+use crate::update::FlashOp;
 
 /// How long after starting a missing peer isn't reported yet: long enough for every board in the
 /// droid to power up and say HELLO.
@@ -112,6 +113,24 @@ impl Board {
 
     pub fn on_the_air(&self) -> bool {
         self.channel != 0
+    }
+
+    /// The firmware update's next flash op, if any. `tx_failed`: frames the controller has failed
+    /// to send since boot. After the op, call [`Board::flash_done`].
+    pub fn poll_update(&mut self, now_us: u64, tx_failed: u32) -> Option<FlashOp> {
+        let node = self.node.as_mut()?;
+        let pending = &mut self.pending;
+        let op = node.poll_update(now_us, self.bus_off, tx_failed, &mut |f| {
+            let _ = pending.push(f);
+        });
+        self.flush(now_us);
+        op
+    }
+
+    pub fn flash_done(&mut self, ok: bool, now_us: u64) {
+        if let Some(node) = &mut self.node {
+            node.flash_done(ok, now_us);
+        }
     }
 
     /// The soonest of the gateway's and the node's deadlines.
@@ -365,6 +384,47 @@ mod tests {
         assert_eq!(b.gateway_mut().poll_air(LISTEN_US, &mut out), None);
         assert_eq!(b.gateway().stats().air_queue_dropped, 0);
         assert!(board(&[]).on_the_air());
+    }
+
+    #[test]
+    fn update_requests_go_out_through_the_gateway() {
+        use crate::update::{self, Updater};
+        use pundercan::dronecan::types::file::{
+            BeginFirmwareUpdate, BeginFirmwareUpdateRequest, GetInfo, Path,
+        };
+        let (u, _) = Updater::new(
+            update::board(true),
+            Some(update::slot(0x20_0000, 0x1F_0000)),
+            None,
+            0,
+        );
+        let n = node().with_updater(u);
+        let mut b = Board::new(Gateway::new(config(NET), &[], 0).unwrap(), Some(n), 1);
+        b.tick(LISTEN_US, false);
+        drain_wire(&mut b, LISTEN_US);
+        let req = BeginFirmwareUpdateRequest {
+            source_node_id: 0,
+            image_file_remote_path: Path {
+                path: "wcan.bin".into(),
+            },
+        };
+        let mut buf = [0u8; 256];
+        let len = req.encode(&mut buf).unwrap();
+        let h = Header::request(priority::LOW, BeginFirmwareUpdate::ID, 10, 42);
+        for f in frames(&h, 0, BeginFirmwareUpdate::SIGNATURE, &buf[..len]) {
+            b.on_wire_frame(Frame::data(f.id, true, f.data()).unwrap(), 2_000_000);
+        }
+        drain_wire(&mut b, 2_000_000); // the response
+        assert_eq!(b.poll_update(2_000_000, 0), None);
+        let wire = drain_wire(&mut b, 2_000_000);
+        let first = Header::from_can_id(wire[0].id());
+        assert_eq!(first.data_type_id, GetInfo::ID as u16);
+        assert_eq!((first.source, first.destination), (42, 10));
+        b.flash_done(false, 2_000_000); // nothing out: no effect
+
+        let mut bare = Board::new(Gateway::new(config(NET), &[], 0).unwrap(), None, 1);
+        assert_eq!(bare.poll_update(0, 0), None);
+        bare.flash_done(true, 0);
     }
 
     #[test]

@@ -1,0 +1,13 @@
+# WirelessCAN partition table: two OTA app slots for firmware updates over CAN
+# (docs/firmware.md, "Firmware update"). 4 MB flash (ESP32-C3-MINI-1-H4X).
+#
+# nvs must stay at 0x9000: the settings record lives in its first two sectors (0x9000, 0xA000)
+# and the update marker in its third (0xB000). ota_0 is where espflash's factory app was, and a
+# USB flash writes it.
+#
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x4000
+otadata,  data, ota,     0xd000,   0x2000
+phy_init, data, phy,     0xf000,   0x1000
+ota_0,    app,  ota_0,   0x10000,  0x1F0000
+ota_1,    app,  ota_1,   0x200000, 0x1F0000

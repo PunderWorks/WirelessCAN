@@ -215,7 +215,7 @@ The board has no LEDs or buttons, so its state is visible in three places: the U
 | `can::run` | Owns the TWAI. Receives into the gateway and transmits its frames one at a time (so its priority order holds). On bus-off it stops both, recovers and starts again. |
 | `radio::receive` | ESP-NOW packets into the gateway. |
 | `radio::transmit` | Sends what the gateway has due: HELLO broadcast, FRAMES unicast to each online peer; reports each acknowledgement. Sleeps until the gateway's next deadline or new frames. |
-| `node::run` | Ticks the board's node: NodeStatus and LinkStatus when due (at least every 100 ms, so an off-the-air board also discards what its gateway would send). |
+| `node::run` | Ticks the board's node: NodeStatus and LinkStatus when due (at least every 100 ms, so an off-the-air board also discards what its gateway would send), and carries out a firmware update's flash work. Frames reaching the node wake it, and it steps every 20 ms while an update runs. |
 | `console::run` | The setup console. |
 
 The tasks share a `Board` (`wcan_core::board`): the gateway and, when `node_id` is set, the node.
@@ -271,8 +271,37 @@ runs whether or not the board is on the air.
   121 bytes (18 frames) at the cap of 6. The cap keeps it within what a receiver (libcanard on
   Amidala) holds while reassembling. On the board, the node's frames go into the gateway's wire
   queue (64 frames) and air queue (72), which count what they drop.
-- Firmware update over CAN as an updatee (PunderCAN's flow, the shared crate's updatee). The
-  gateway keeps forwarding while it downloads; it restarts only after the image is checked.
+- Firmware updates over CAN as an updatee: see below.
+
+### Firmware update
+
+PunderCAN's flow (PunderCAN docs/design.md, "Firmware update"), from the shared crate's
+`update` module, as on DroidPowerSense. `wcan_core::update::Updater` holds the crate's transfer and
+confirmer for the node, and hands the firmware only flash work, one op at a time: erase, write a
+chunk, activate, restart, confirm, roll back.
+
+- **Start.** A file server (Amidala, or a PC on the bus) sends `BeginFirmwareUpdate` to the
+  board's node ID. The node answers, then reads the image with `file.GetInfo` and `file.Read`
+  into the OTA slot not running, checking it as it arrives: an ESP32-C3 image, its hash, and a
+  PunderWorks app descriptor naming `com.punderworks.wirelesscan` and hardware 1.0. Refused while
+  a new image is still unconfirmed, without the two-slot table, or if the bootloader was built
+  without rollback (`build.rs` reads `bootloader/sdkconfig`).
+- **No conditions of its own.** Forwarding goes on while the image downloads, and the restart
+  costs the link about a second, so WirelessCAN passes the crate's `Conditions::READY`.
+  NodeStatus shows mode SOFTWARE_UPDATE meanwhile, and WARNING for 10 s after a failure.
+- **Through the air.** A board in the dome updates the same way: its requests and the server's
+  answers cross like any frame, and the gateway hands the node the answers it puts on the wire.
+  A 256-byte read is about 38 frames, three FRAMES packets.
+- **Switch.** Once the image is checked, the firmware writes the update marker (slot and source
+  node) to `nvs`'s third sector (0xB000), selects the new slot with OTA state New and restarts.
+- **Confirm or roll back.** The new image boots as PendingVerify. It is kept once it has been
+  online, transmitting without failures and hearing the source node's NodeStatus for 10 s without
+  a break, and rolled back if that hasn't happened 60 s after boot. There are no board checks
+  beyond the bus: an image that breaks the radio can't hear a server across the air, so it rolls
+  back. A pending image on a board without a node (none could have started the update) is kept at
+  once.
+- **Flash.** Erases and writes suspend the cache, so on a busy bus the TWAI's receive FIFO may
+  overflow during a sector erase (tens of milliseconds), as on DPS.
 
 ## Firmware layout
 
@@ -280,15 +309,15 @@ A Cargo workspace like DroidPowerSense's:
 
 | Crate | Path | Contents |
 |---|---|---|
-| `wcan-core` | `src/core/` | All logic, `no_std`, no heap, host-tested: packet codec, batching, sequence tracking, peer table, forwarding queues, loop detection, config parsing and storage format, console commands, LinkStatus assembly. Depends on PunderCAN's crate. |
+| `wcan-core` | `src/core/` | All logic, `no_std`, no heap, host-tested: packet codec, batching, sequence tracking, peer table, forwarding queues, loop detection, config parsing and storage format, console commands, the node, LinkStatus assembly, the update's steps. Depends on PunderCAN's crate. |
 | `wcan-firmware` | `src/firmware/` | Thin adapters only: TWAI, ESP-NOW, flash, USB console, the OTA glue. Embassy tasks wire them to the core. |
 
 - Target `riscv32imc-unknown-none-elf` (the C3 has no atomic instructions: use
   `portable-atomic` or critical-section mutexes, never `core::sync::atomic` read-modify-write).
-- 4 MB flash: bootloader with rollback (a C3 build of DPS's ESP-IDF bootloader settings), two OTA
-  slots, otadata, and `nvs` at 0x9000 holding the two settings slots and the update marker. Until
-  firmware update over CAN, espflash's default bootloader and table (which also put `nvs` at
-  0x9000).
+- 4 MB flash: the ESP-IDF bootloader with rollback (`bootloader/`, a C3 build of DPS's settings),
+  two OTA slots of 0x1F0000, otadata, and `nvs` at 0x9000 holding the two settings slots and the
+  update marker. `cargo flash` uses them through `espflash.toml` and erases otadata on every USB
+  flash, so the image just written to `ota_0` is the one that starts.
 - `cargo test` runs the core's host tests, including a simulated network of several gateways and
   monitors with lossy links. `cargo fw` builds the firmware, `cargo flash` flashes and monitors
   (aliases as in DPS).
