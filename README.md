@@ -42,3 +42,7 @@ stackup check PCB/stackup/board.kdl --locked
 
 then sync the KiCad board from it with the Stackup KiCad plugin. See [AGENTS.md](AGENTS.md) for
 the full workflow.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
