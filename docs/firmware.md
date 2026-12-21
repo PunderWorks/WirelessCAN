@@ -118,7 +118,7 @@ which they need for unicast delivery and link stats.
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
-| 16 | role | `u8` | 0 gateway, 1 air node, 2 monitor |
+| 16 | role | `u8` | 0 gateway, 1 air node, 2 monitor (the same values as LinkStatus's `ROLE_*`) |
 | 17 | node_id | `u8` | The sender's DroneCAN node ID, 0 for a monitor without one |
 | 18 | uptime_s | `u32` | |
 | 22 | sw_version | `u8[2]` | Major, minor |
@@ -151,7 +151,7 @@ over WebSerial). Stored in a flash sector of its own, with a magic and CRC-32.
 | Setting | Default | Notes |
 |---|---|---|
 | `network_id` | none (the board doesn't use the air until set) | `u32`; the web installer generates one per droid |
-| `peers` | empty | Up to 8 MACs. A packet from any other MAC is dropped. |
+| `peers` | empty | Up to 6 MACs (the LinkStatus cap). A packet from any other MAC is dropped. |
 | `channel` | 1 | Must match every peer, and Amidala's Wi-Fi channel when Amidala is a peer |
 | `node_id` | none (the node stays off the bus until set) | Static; proposed range for WirelessCAN boards 40–49 (to be confirmed with Amidala) |
 | `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks |
@@ -180,23 +180,30 @@ From the shared crate:
   # punderworks.wireless.LinkStatus (20700)
   uint32 frames_to_air
   uint32 frames_from_air
-  uint32 wire_tx_dropped        # wire transmit queue overflow
-  uint32 air_tx_failed          # ESP-NOW send not acknowledged after retries
-  uint16 loop_suspect
+  uint32 wire_tx_dropped        # frames from the air dropped because the wire transmit queue was full
+  uint32 air_tx_failed          # ESP-NOW unicasts not acknowledged after the radio's retries
+  uint16 loop_suspect           # frames from the wire matching one this gateway put on the wire
+                                # from the air in the last 50 ms (another gateway on this wire)
   uint8 channel
-  Peer[<=8] peers
+  Peer[<=6] peers               # last field: tail array, no length prefix; nothing may follow it
   ```
   ```
-  # punderworks.wireless.Peer (nested type)
+  # punderworks.wireless.Peer (nested type, its own file, no ID)
+  uint8 ROLE_GATEWAY = 0
+  uint8 ROLE_AIR_NODE = 1
+  uint8 ROLE_MONITOR = 2
   uint8 node_id                 # from its HELLO; 0 if none
-  uint8 role
+  uint8 role                    # ROLE_*; values are permanent once shipped
   int8 rssi_dbm                 # last packet
-  uint16 last_heard_ms          # saturates at 65535
+  uint16 last_heard_ms          # saturates at 65535, which means "long ago", not a wrap
   uint32 packets_rx
-  uint32 packets_lost           # seq gaps
+  uint32 packets_lost           # sequence gaps
   uint32 packets_duplicate
   ```
-  With three peers this is about 74 bytes, 11 frames, once a second.
+  The fixed part is 19 bytes and each peer 17: about 70 bytes (11 frames) with three peers, and
+  121 bytes (18 frames) at the cap of 6. The cap is there because a queued frame holds a libcanard
+  pool block until sent, and a receiver holds about as many while reassembling: the gateway's pool
+  and transmit queue are sized for a full LinkStatus on a busy bus, and a failed queue is counted.
 - Firmware update over CAN as an updatee (PunderCAN's flow, the shared crate's updatee). The
   gateway keeps forwarding while it downloads; it restarts only after the image is checked.
 
@@ -236,7 +243,9 @@ PR.
   a param-table trait.
 - **Checks:** the crate's signature test (DPS's Rust port of pydronecan's) runs against
   PunderCAN's own `.uavcan` files, and the IDs against `docs/ids.md`, so a DSDL change not mirrored
-  in Rust fails at once. A golden 80-byte app descriptor fixture is decoded by both the C and the
+  in Rust fails at once. The upstream `.uavcan` files come from the same pinned DSDL commit as
+  `gen_dronecan.py` (one constant, or a check that the pins match), and `check_ids.py` is
+  extended rather than given a sibling, so the register has one reader. A golden 80-byte app descriptor fixture is decoded by both the C and the
   Rust tests. Generating the Rust types from DSDL, like the C side, is preferred but may come
   after the first PR.
 - **Adapters:** a flash/OTA trait so the esp-bootloader-esp-idf glue is shared between DPS (C5) and
