@@ -164,24 +164,61 @@ so the link is up within a few milliseconds of a boot. A receiver ignores bytes 
 ## Network setup and config
 
 Set once per board over USB, from the console or the web installer (which drives the same console
-over WebSerial). Stored in a flash sector of its own, with a magic and CRC-32.
+over WebSerial). Changes are staged: `save` writes them to flash and `reboot` applies them.
 
 | Setting | Default | Notes |
 |---|---|---|
-| `network_id` | none (the board doesn't use the air until set) | `u32`; the web installer generates one per droid |
-| `peers` | empty | Up to 6 MACs (the LinkStatus cap). A packet from any other MAC is dropped. |
-| `channel` | 1 | Must match every peer. Amidala's soft AP sets its channel (`wifichannel`, default 1, which WCB boards also use). |
-| `node_id` | none (the node stays off the bus until set) | 40–49; the console refuses anything else |
-| `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks |
-| `batch_us` | 1000 | |
-| `phy_rate` | chosen on the bench | |
+| `network_id` | none (the board doesn't use the air until set) | `u32`, hex. `set network_id new` picks a random one on the first board; copy it to the others. The web installer generates one per droid. |
+| `peers` | empty | Up to 6 MACs (the LinkStatus cap). A packet from any other MAC is dropped. Not broadcast, multicast, zero or the board's own. |
+| `channel` | 1 | 1–13. Must match every peer. Amidala's soft AP sets its channel (`wifichannel`, default 1, which WCB boards also use). |
+| `node_id` | none (the node stays off the bus until set) | 40–49 (PunderCAN `node_ids`); the console refuses anything else |
+| `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks. PunderCAN's TWAI timing, 80 % sample point. |
+| `batch_us` | 1000 | 100–20000 |
+| `phy_rate` | `1m` (ESP-NOW's own default) | `1m 2m 5.5m 11m` (802.11b) or `6m 12m 24m 54m` (802.11g), set per peer. The default changes once the bench picks one. |
 
-Console commands are line-based text: `show`, `mac`, `set <key> <value>`, `peer add <mac>`,
-`peer rm <mac>`, `save`, `reboot`, `stats`. Parsing and validation live in the core crate and are
-unit-tested; the console adapter only moves lines.
+The board is on the air only with a network ID and at least one peer. Until then it bridges
+nothing, and the console and the log say so.
+
+**Console.** Line-based text on the USB-C port, shared with the log: `help`, `show`, `mac`,
+`set <key> <value>`, `peer add <mac>`, `peer rm <mac>`, `peer clear`, `defaults`, `save`, `reboot`,
+`stats`. Line editing, parsing, validation and the `stats` report live in `wcan_core::console` and
+are unit-tested; the firmware only moves bytes.
+
+**Flash record.** 64 bytes, in two slots: the first two 4 KiB sectors of the `nvs` data partition
+(at 0x9000, in espflash's default table and in the OTA table to come). Each save goes to the slot
+not holding the newest record, with a sequence number one higher, so losing power mid-save keeps
+the previous settings. A blank, damaged or out-of-range record is ignored.
+
+| Offset | Field | Notes |
+|---|---|---|
+| 0 | magic | `"WCFG"` |
+| 4 | layout | 1 |
+| 5 | flags | bit 0: `network_id` set; bit 1: `node_id` set |
+| 6 | channel | |
+| 7 | node_id | |
+| 8 | network_id | `u32` |
+| 12 | seq | `u32`, wrapping; the newer slot is the one less than half the range ahead |
+| 16 | bitrate | 0 = 1 Mbit/s, 1 = 500 kbit/s |
+| 17 | phy_rate | index in the list above |
+| 18 | peer count | 0–6 |
+| 20 | batch_us | `u32` |
+| 24 | peers | 6 × 6 bytes |
+| 60 | CRC-32 | PunderCAN's `crc32` over bytes 0–59 |
 
 The board has no LEDs or buttons, so its state is visible in three places: the USB console
 (`stats`), NodeStatus health and mode, and LinkStatus over CAN.
+
+### Firmware tasks
+
+| Task | Does |
+|---|---|
+| `can::run` | Owns the TWAI. Receives into the gateway and transmits its frames one at a time (so its priority order holds). On bus-off it stops both, recovers and starts again. |
+| `radio::receive` | ESP-NOW packets into the gateway. |
+| `radio::transmit` | Sends what the gateway has due: HELLO broadcast, FRAMES unicast to each online peer; reports each acknowledgement. Sleeps until the gateway's next deadline or new frames. |
+| `console::run` | The setup console. |
+
+The gateway sits behind a critical-section mutex; every lock is short and never awaits. esp-radio
+needs a 64 KiB heap for its buffers; the forwarding logic itself never allocates.
 
 ## The gateway's DroneCAN node
 
@@ -237,7 +274,9 @@ A Cargo workspace like DroidPowerSense's:
 - Target `riscv32imc-unknown-none-elf` (the C3 has no atomic instructions: use
   `portable-atomic` or critical-section mutexes, never `core::sync::atomic` read-modify-write).
 - 4 MB flash: bootloader with rollback (a C3 build of DPS's ESP-IDF bootloader settings), two OTA
-  slots, otadata, a config sector and the update marker sector.
+  slots, otadata, and `nvs` at 0x9000 holding the two settings slots and the update marker. Until
+  firmware update over CAN, espflash's default bootloader and table (which also put `nvs` at
+  0x9000).
 - `cargo test` runs the core's host tests, including a simulated network of several gateways and
   monitors with lossy links. `cargo fw` builds the firmware, `cargo flash` flashes and monitors
   (aliases as in DPS).
