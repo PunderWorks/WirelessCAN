@@ -352,8 +352,8 @@ PR.
 
 ## Client library (C++)
 
-A separate repo, depending on PunderCAN. Specified here because it shares the wire protocol; built
-after the gateway works.
+[PunderWorks/WirelessCANClient](https://github.com/PunderWorks/WirelessCANClient), depending on
+PunderCAN. Specified here because it shares the wire protocol.
 
 - `EspNowBus`: a PunderCAN `CanBus` whose frames go over the air. With it, any ESP32 runs a full
   PunderCAN node with no CAN hardware.
@@ -376,6 +376,51 @@ after the gateway works.
   so ESP-NOW rides the AP's channel.
 - Amidala builds it only for the ESP32-S3 V2 and later (`AMIDALA_HAS_CAN`).
 
+### Amidala's answers (2026-12-21)
+
+- **Monitor first.** Amidala ships monitor mode, and the library supports `EspNowBus` too. Gateway
+  mode stays possible in the library but is off by default: a body WirelessCAN board is the better
+  gateway, since its radio isn't shared with Amidala's soft AP and WCB, and it never stalls.
+  Amidala's loop can block for seconds during a Wi-Fi firmware upload, and a stalled gateway
+  breaks traffic between the dome and the body. Whether Amidala ever enables gateway mode is
+  Jessica's call.
+- **Updates need nothing new on Amidala.** Its Network page stages any image carrying a PunderCAN
+  app descriptor, and offers Update for nodes whose name and hardware match. It already names
+  `com.punderworks.wirelesscan` "WirelessCAN". Amidala doesn't check the chip; the board's updatee
+  does. Releases should publish the app image alone, like DroidCANBridge's `-app.bin`.
+- **API** (non-blocking, no heap after `begin`):
+  - `begin(const Config&)`, after `WiFi.softAP()` and `WCBClient.begin()`. The config holds
+    enable, network ID, channel, peers, mode (monitor, node or gateway), and caller-provided ring
+    storage (Amidala puts it in PSRAM).
+  - `poll(nowMs)` from the loop: bounded work, safe at any rate, including after a stall of
+    seconds.
+  - `readMonitor(Entry*, max)` drains the ring. On overflow it drops the oldest and counts it, and
+    it never blocks the Wi-Fi task. The ring is single-producer, single-consumer, with no locks in
+    the callback.
+  - Per-link stats, `macInUse()`, and `EspNowBus` for node mode.
+  - Live setters (enable, network ID, peers), because Amidala applies settings without a reboot.
+  - The logic half has no Arduino or ESP-IDF headers, so Amidala can test against it natively.
+- **Settings live in Amidala** (`config.txt`: enable, mode, network ID, peers, and a key if one is
+  added), set from its Network page and console. The library persists nothing.
+- **MAC.** The library reports the MAC in use. Amidala shows it and warns if it has changed since
+  the network was set up. A second library must never set the MAC: WCBClient already sets it from
+  the WCB device ID.
+
+### Blocker: one ESP-NOW receive callback
+
+ESP-NOW takes one receive callback per device, and whoever registers last silently gets every
+packet. WCBClient 1.9.6 registers its own in `begin()` (`WCB_Client.cpp:168`) as a private static,
+and it registers a send callback too. So coexisting with WCB needs one of:
+
+- **(a)** WCBClient adds a public hook: a public `handleEspNow(info, data, len)`, or a `begin`
+  option that doesn't register its callbacks. This library then registers the only callbacks,
+  keeps packets with its magic, and passes the rest on. This is the cleanest option, but it needs a
+  WCBClient release from its maintainer (Greg Hulette). Jessica to ask.
+- **(b)** A small shared dispatcher that both libraries use. It also needs WCBClient to change.
+- **(c)** Interim, receive only: with WCB on, monitor through a promiscuous Wi-Fi callback,
+  filtering ESP-NOW action frames for our magic, and leave the ESP-NOW callbacks to WCBClient.
+  It's heavier and can't send, but it doesn't touch WCBClient.
+
 ## PRs
 
 1. This document, and AGENTS.md updated for Rust.
@@ -390,9 +435,13 @@ after the gateway works.
 
 ## Open
 
-- If Amidala's WCB device ID changes, so does its MAC, and every board's peer list needs the new
-  one. Whether the installer should warn about that, or Amidala should keep a fixed MAC for
-  WirelessCAN, is decided with the client library.
+- The ESP-NOW callback blocker above: (a), (b) or (c), and asking WCBClient's maintainer for (a).
+- **A monitor must be a peer.** Boards send FRAMES as unicasts to their configured peers, so a
+  monitor that isn't in their peer lists hears only HELLOs, unless it sniffs promiscuously
+  (option (c)). Amidala suggested gating traffic by network ID, plus a key or MAC tag in the
+  packet, rather than by sender MAC. Then a WCB device-ID change wouldn't break the network. That
+  is a wire protocol change (version 2, new golden vectors), and needs Jessica's decision. Until
+  then, Amidala's MAC goes in every board's peer list, and Amidala warns when its MAC changes.
 
 ### Bench checklist
 
