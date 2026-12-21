@@ -34,6 +34,7 @@ jobs:
               - '.github/workflows/ci.yml'
             firmware:
               - 'src/**'
+              - 'protocol/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'

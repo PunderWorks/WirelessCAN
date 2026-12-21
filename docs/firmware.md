@@ -70,16 +70,31 @@ wire.
 ### Loop detection
 
 A second gateway on the same wire would loop: gateway B puts an air frame on the wire, gateway C
-on the same wire receives it and sends it back to the air. Each gateway keeps a short history
-(about 64 entries, 50 ms) of the frames it put on the wire from the air. If the same frame (ID,
-DLC, data) comes back from the wire within that window, the gateway doesn't forward it, counts a
-`loop_suspect`, and sets its NodeStatus health to WARNING. A real node repeating a frame exactly
-within 50 ms is rare on DroneCAN, because the tail byte carries the transfer ID.
+on the same wire hears it and sends it back to the air, B puts it on the wire again, and so on.
+Air delivery isn't simultaneous, so C may hear the frame on its wire before (or without) getting
+it over the air. Each gateway keeps two short histories (128 entries, 50 ms each): the frames it
+put on the wire from the air, tagged with the peer they came from, and the frames it sent to the
+air. It drops a frame as an echo, and counts a `loop_suspect`, when:
+
+| Arrives from | Matches | Meaning |
+|---|---|---|
+| The wire | A frame it put on the wire from the air | Another gateway here re-sent it |
+| The wire | A frame it still has queued from the air | Another gateway here got there first; the queued copy is cancelled too |
+| The air | A frame it sent to the air | Its own segment's frame came back through another gateway |
+| The air | A frame it already has (on the wire or queued) from a *different* peer | A second copy through another gateway |
+
+A match is used up, so each recorded frame accounts for one echo. With these rules the fault puts
+each frame on every wire once, and nothing loops, whatever order the packets arrive in
+(`src/core/tests/network.rs`). Any `loop_suspect` sets the gateway's NodeStatus health to
+WARNING. A false match needs two segments sending identical frames (ID, DLC and data) within
+50 ms; DroneCAN's source node IDs and transfer IDs rule that out. The same peer repeating a frame
+is never an echo.
 
 ## Wire protocol (ESP-NOW payload)
 
 This is the contract between the Rust gateway firmware and the C++ client library. Both test
-suites check the same golden vectors (`protocol/vectors/*.json`, added with the codec), so any
+suites check the same golden vectors (`protocol/vectors/packets.json`, written by
+`make_packets.py`, an encoder of this spec independent of both codes), so any
 layout drift fails CI on one side. All multi-byte fields are little-endian.
 
 Payloads stay within ESP-NOW v1's 250 bytes, so every ESP-IDF version and every peer can receive
@@ -114,7 +129,10 @@ A full record is 13 bytes, so 18 fit after the header (16 + 18 × 13 = 250).
 ### `HELLO`
 
 Broadcast once a second by every peer, and once at boot. It tells the other peers who is online,
-which they need for unicast delivery and link stats.
+which they need for unicast delivery and link stats. A peer that hears a new peer, or one that
+restarted (a new `boot_id`), answers at once with its own HELLO rather than at its next second,
+so the link is up within a few milliseconds of a boot. A receiver ignores bytes after
+`max_payload`, so a later minor revision can extend HELLO.
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
