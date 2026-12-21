@@ -1,0 +1,5 @@
+# The same Rust as DroidPowerSense. The ESP32-C3 is RISC-V without atomics (riscv32imc).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools"]
+targets = ["riscv32imc-unknown-none-elf"]

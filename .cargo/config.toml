@@ -1,0 +1,15 @@
+# ESP32-C3: RISC-V, single core, no atomics, no FPU.
+[target.riscv32imc-unknown-none-elf]
+# espflash's default bootloader and partition table for now. The rollback bootloader and the
+# two-slot table come with firmware update over CAN (docs/firmware.md, PRs).
+runner = "espflash flash --monitor --chip esp32c3"
+rustflags = ["-C", "link-arg=-Tlinkall.x", "-C", "force-frame-pointers"]
+
+[alias]
+# Build or flash (and monitor) the firmware. Plain `cargo test` runs the host tests for wcan-core.
+fw = "build -p wcan-firmware --release --target riscv32imc-unknown-none-elf"
+flash = "run -p wcan-firmware --release --target riscv32imc-unknown-none-elf"
+fw-clippy = "clippy -p wcan-firmware --release --target riscv32imc-unknown-none-elf -- -D warnings"
+
+[env]
+ESP_LOG = "info"

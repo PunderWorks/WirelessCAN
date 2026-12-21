@@ -9,14 +9,14 @@ on:
 jobs:
   # ── Which parts of the repo did this change touch? ────────────────────────
   # PRs only run the jobs relevant to what they change. Pushes to main always
-  # run everything. Editing this workflow counts as every area. Firmware jobs
-  # join here once there is firmware in src/.
+  # run everything. Editing this workflow counts as every area.
   changes:
     name: Detect Changed Areas
     runs-on: ubuntu-latest
     outputs:
       pcb: ${{ github.event_name != 'pull_request' || steps.filter.outputs.pcb == 'true' }}
       scripts: ${{ github.event_name != 'pull_request' || steps.filter.outputs.scripts == 'true' }}
+      firmware: ${{ github.event_name != 'pull_request' || steps.filter.outputs.firmware == 'true' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -31,6 +31,13 @@ jobs:
               - '.github/workflows/ci.yml'
             scripts:
               - 'scripts/**'
+              - '.github/workflows/ci.yml'
+            firmware:
+              - 'src/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
               - '.github/workflows/ci.yml'
 
   # ── Stackup hardware design ───────────────────────────────────────────────
@@ -138,6 +145,45 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s scripts/pcb -v
 
+  # ── Firmware ──────────────────────────────────────────────────────────────
+  # wcan-core holds the logic and runs its tests on the host; wcan-firmware is
+  # the ESP32-C3 binary, built for riscv32imc-unknown-none-elf. The toolchain
+  # and target come from rust-toolchain.toml. The coverage threshold catches
+  # regressions; it is not a target, and lowering it is a decision for a human.
+  firmware:
+    name: Firmware Tests + ESP32-C3 Build
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (host)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Host tests with coverage (wcan-core, at least 90 % of lines)
+        run: cargo llvm-cov --locked --fail-under-lines 90
+
+      - name: Clippy (ESP32-C3)
+        run: cargo clippy --locked -p wcan-firmware --release --target riscv32imc-unknown-none-elf -- -D warnings
+
+      - name: Build ESP32-C3 firmware
+        run: cargo build --locked -p wcan-firmware --release --target riscv32imc-unknown-none-elf
+
   # ── Single required check ─────────────────────────────────────────────────
   # The one status check to require on main. Jobs above may be skipped when a
   # PR doesn't touch their area; this job always runs and fails if any job
@@ -146,7 +192,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [changes, stackup, scripts]
+    needs: [changes, stackup, scripts, firmware]
     runs-on: ubuntu-latest
 
     steps:
