@@ -18,7 +18,7 @@ which bridges serial devices over ESP-NOW. This board does the same job for CAN.
 - **CAN:** SN65HVD230 transceiver, two JST-XH connectors for daisy-chaining and a jumper for the
   120 Ω terminator
 - **Power:** 5 V on a WAGO terminal, or USB-C, which is also how it is flashed
-- **Firmware:** PlatformIO, in [`src/`](src/)
+- **Firmware:** Rust, in [`src/`](src/); design in [docs/firmware.md](docs/firmware.md)
 
 Status: circuit designed and board routed (two layers). Requirements, design decisions
 and the GPIO table are in [PCB/README.md](PCB/README.md).
@@ -28,7 +28,8 @@ and the GPIO table are in [PCB/README.md](PCB/README.md).
 | Folder | Contents |
 |---|---|
 | [`PCB/`](PCB/) | Hardware: the Stackup design (the electrical source of truth), the KiCad board, datasheets and production files |
-| [`src/`](src/) | Firmware (not started yet) |
+| [`docs/`](docs/) | Firmware design and wire protocol |
+| [`src/`](src/) | Firmware (Rust, not started yet) |
 | `manifest.kdl` | Pins the Stackup parts library by commit |
 
 ## Building the hardware

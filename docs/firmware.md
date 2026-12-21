@@ -1,0 +1,289 @@
+# WirelessCAN firmware design
+
+Status: **draft for review** (2026-12-21). Code follows this document one PR at a time. Add to it
+rather than re-deciding something settled here. The hardware is described in
+[PCB/README.md](../PCB/README.md); the CAN bus and its DroneCAN rules are in PunderCAN's
+[docs/design.md](https://github.com/PunderWorks/PunderCAN/blob/main/docs/design.md).
+
+## Goal
+
+A droid's CAN bus is split by things a wire can't cross easily: the slip ring under the dome, the
+removable dome itself. WirelessCAN joins those pieces into **one logical CAN bus** over ESP-NOW.
+Every frame sent on any piece reaches every other piece, so DroneCAN nodes behave as if they shared
+one wire, and Amidala's CAN monitor sees the whole droid's traffic.
+
+Typical droid (others will have more or fewer pieces):
+
+```
+   body bus ── Amidala (air node, built in) ─┐
+                                             │  ESP-NOW, one network per droid
+   dome plate bus ── WirelessCAN gateway ────┤
+                                             │
+   dome bus ── WirelessCAN gateway ──────────┘
+```
+
+## Decisions
+
+Decided with Jessica on 2026-12-21 unless marked otherwise.
+
+| Decision | Notes |
+|---|---|
+| Rust, on DroidPowerSense's stack | esp-hal 1.x, esp-rtos/embassy, esp-radio (ESP-NOW), esp-bootloader-esp-idf. Same toolchain pin as DPS. |
+| Shared Rust DroneCAN crate in PunderCAN | Extracted from DPS's `dps-core` into PunderCAN `rust/`. Both DPS and WirelessCAN depend on it by tag. See [Shared crate](#shared-rust-dronecan-crate). |
+| One gateway per wired segment | A *segment* is one piece of wire: body, dome plate, dome. Each has exactly one air node. Two gateways on one wire is a fault the firmware detects ([Loop detection](#loop-detection)). |
+| Single hop, no relaying | Every air node hears every other directly. |
+| No filtering | Every frame goes to every node, so Amidala can log everything. |
+| One isolated network per droid | Set up once over the USB console or web installer: a network ID and the list of peer MACs. No encryption. |
+| Static node IDs | Set per board in config. Clear of Amidala (10), DPS (60–62) and the bridge block (70–99). |
+| Replaces the WCB link, coexists with it | Own packet format on the same channel. WCB packets are ignored, and WCB ignores ours. |
+| Separate client library | A C++ PunderCAN `CanBus` adapter over ESP-NOW, plus a monitor mode. Amidala adopts it behind an enable option. Any ESP32 without CAN ports can then be a node. |
+| Classic CAN 2.0, 1 Mbit/s, 80 % sample point | PunderCAN's bit timing. 29-bit frames are the norm; 11-bit and RTR frames are forwarded too. |
+
+## Roles
+
+| Role | Who | Wire | Air |
+|---|---|---|---|
+| **Gateway** | WirelessCAN board; Amidala with both TWAI and the air enabled | Yes | Yes |
+| **Air node** | An ESP32 running the client library in node mode | No | Yes |
+| **Monitor** | The client library in monitor mode (Amidala's logger) | Optional | Receive only |
+
+Every role is a *peer*: a MAC in the network's peer list. A gateway is an air node that also has a
+wire.
+
+## Forwarding rules
+
+1. **Wire to air.** Every frame received from the local bus is queued for the air.
+2. **Air to wire.** Every frame received from the air is queued for the local bus.
+3. **Never air to air (split horizon).** A frame from the air is never sent back to the air.
+   With one gateway per segment and single hop, this is enough to prevent loops for any number
+   of peers, and it meets PunderCAN's "bridges must not echo".
+4. **The gateway's own node.** TWAI doesn't receive its own frames, so the gateway's DroneCAN node
+   gets both inputs: frames from the wire and frames from the air. Its output goes to both the
+   wire and the air. This is how Amidala reaches a gateway's node (status, GetNodeInfo, firmware
+   update) from another segment.
+5. **Order.** Frames from one sender reach every receiver in the order they were sent. Wire
+   transmit is a stable priority queue (lowest CAN ID first, FIFO among equal IDs), so a DroneCAN
+   multi-frame transfer, whose frames share one ID, stays in order.
+6. **Errors stay local.** CAN error frames, bus-off and arbitration loss are counted, not
+   forwarded.
+
+### Loop detection
+
+A second gateway on the same wire would loop: gateway B puts an air frame on the wire, gateway C
+on the same wire receives it and sends it back to the air. Each gateway keeps a short history
+(about 64 entries, 50 ms) of the frames it put on the wire from the air. If the same frame (ID,
+DLC, data) comes back from the wire within that window, the gateway doesn't forward it, counts a
+`loop_suspect`, and sets its NodeStatus health to WARNING. A real node repeating a frame exactly
+within 50 ms is rare on DroneCAN, because the tail byte carries the transfer ID.
+
+## Wire protocol (ESP-NOW payload)
+
+This is the contract between the Rust gateway firmware and the C++ client library. Both test
+suites check the same golden vectors (`protocol/vectors/*.json`, added with the codec), so any
+layout drift fails CI on one side. All multi-byte fields are little-endian.
+
+Payloads stay within ESP-NOW v1's 250 bytes, so every ESP-IDF version and every peer can receive
+them. ESP-NOW v2's 1470 bytes may come in a later version, negotiated in `HELLO`.
+
+### Header (16 bytes, every packet)
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| 0 | magic | `u8[2]` | `0xA5 0x43`. Not printable ASCII, so it never starts a WCB packet (whose first field is the network password, a C string). |
+| 2 | version | `u8` | 1 |
+| 3 | type | `u8` | 0 `FRAMES`, 1 `HELLO` |
+| 4 | network_id | `u32` | Chosen at setup. A packet with another ID is dropped before anything else. |
+| 8 | boot_id | `u16` | Random at each boot. A change resets the receiver's sequence tracking for that sender. |
+| 10 | seq | `u16` | +1 per packet sent by this sender (all types), wraps. Receivers count gaps (lost) and drop repeats (duplicate). |
+| 12 | time_us | `u32` | Sender's clock when the first frame in the packet was received (FRAMES), or when sent (HELLO). Lets a monitor line up frames and measure latency; never used to decide anything. |
+
+### `FRAMES`
+
+The header, then 1 to 18 frame records back to back, filling the rest of the payload. The receiver
+reads records until the payload ends; a record that runs past the end makes the whole packet
+invalid (counted, dropped).
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| 0 | id | `u32` | Bits 0–28: CAN ID (11 or 29 bits). Bit 29: extended. Bit 30: RTR. Bit 31: 0, reserved. |
+| 4 | dlc | `u8` | Bits 0–3: data length 0–8. Bits 4–7: 0, reserved. |
+| 5 | data | `u8[dlc]` | No data bytes for RTR. |
+
+A full record is 13 bytes, so 18 fit after the header (16 + 18 × 13 = 250).
+
+### `HELLO`
+
+Broadcast once a second by every peer, and once at boot. It tells the other peers who is online,
+which they need for unicast delivery and link stats.
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| 16 | role | `u8` | 0 gateway, 1 air node, 2 monitor |
+| 17 | node_id | `u8` | The sender's DroneCAN node ID, 0 for a monitor without one |
+| 18 | uptime_s | `u32` | |
+| 22 | sw_version | `u8[2]` | Major, minor |
+| 24 | max_payload | `u16` | 250 for now (ESP-NOW v1) |
+
+### Delivery
+
+- **FRAMES go unicast to every online peer** (heard a `HELLO` in the last 3 s), so the radio's own
+  acknowledge-and-retry applies. DroneCAN drops a whole multi-frame transfer if one frame is lost,
+  and firmware updates through the air would suffer most from broadcast's lack of retries. With 2–4
+  peers, sending once per peer costs little.
+- **Monitors are peers too**: they get every packet, so a monitor sees the bus as each gateway saw
+  it, with per-sender loss and duplicate counts.
+- **Batching.** A gateway sends a FRAMES packet when the next frame won't fit, when the oldest
+  queued frame is 1 ms old (configurable), or at once for a frame of DroneCAN priority 8 or more
+  urgent (safety and events). The priority is CAN ID bits 24–28.
+- **Air rate.** ESP-NOW's default rate is 1 Mbit/s 802.11b, where a 250-byte packet takes about
+  2 ms of airtime. The firmware sets a faster rate per peer (to be chosen on the bench, see
+  [Bench](#bench-checklist)). A full 1 Mbit/s CAN bus is about 7,000 frames/s, which is about 390
+  full packets/s per peer; typical droid traffic is far lower. A firmware update read through the
+  air is 38 frames per 256 bytes, with one read in flight, so it paces itself.
+- **Overflow.** When the wire transmit queue is full, the frame with the highest CAN ID (least
+  urgent) is dropped and counted. When the air queue is full, the same. Nothing blocks.
+
+## Network setup and config
+
+Set once per board over USB, from the console or the web installer (which drives the same console
+over WebSerial). Stored in a flash sector of its own, with a magic and CRC-32.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `network_id` | none (the board doesn't use the air until set) | `u32`; the web installer generates one per droid |
+| `peers` | empty | Up to 8 MACs. A packet from any other MAC is dropped. |
+| `channel` | 1 | Must match every peer, and Amidala's Wi-Fi channel when Amidala is a peer |
+| `node_id` | none (the node stays off the bus until set) | Static; proposed range for WirelessCAN boards 40–49 (to be confirmed with Amidala) |
+| `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks |
+| `batch_us` | 1000 | |
+| `phy_rate` | chosen on the bench | |
+
+Console commands are line-based text: `show`, `mac`, `set <key> <value>`, `peer add <mac>`,
+`peer rm <mac>`, `save`, `reboot`, `stats`. Parsing and validation live in the core crate and are
+unit-tested; the console adapter only moves lines.
+
+The board has no LEDs or buttons, so its state is visible in three places: the USB console
+(`stats`), NodeStatus health and mode, and LinkStatus over CAN.
+
+## The gateway's DroneCAN node
+
+From the shared crate:
+
+- NodeStatus (1 s) and GetNodeInfo, named `com.punderworks.wirelesscan`, with the PunderWorks app
+  descriptor.
+- Health: OK; WARNING when a configured peer is offline or a loop is suspected; ERROR when CAN is
+  bus-off.
+- **`punderworks.wireless.LinkStatus`** (message 20700, priority 24, 1 Hz). Draft, to be added in
+  a PunderCAN PR:
+
+  ```
+  # punderworks.wireless.LinkStatus (20700)
+  uint32 frames_to_air
+  uint32 frames_from_air
+  uint32 wire_tx_dropped        # wire transmit queue overflow
+  uint32 air_tx_failed          # ESP-NOW send not acknowledged after retries
+  uint16 loop_suspect
+  uint8 channel
+  Peer[<=8] peers
+  ```
+  ```
+  # punderworks.wireless.Peer (nested type)
+  uint8 node_id                 # from its HELLO; 0 if none
+  uint8 role
+  int8 rssi_dbm                 # last packet
+  uint16 last_heard_ms          # saturates at 65535
+  uint32 packets_rx
+  uint32 packets_lost           # seq gaps
+  uint32 packets_duplicate
+  ```
+  With three peers this is about 74 bytes, 11 frames, once a second.
+- Firmware update over CAN as an updatee (PunderCAN's flow, the shared crate's updatee). The
+  gateway keeps forwarding while it downloads; it restarts only after the image is checked.
+
+## Firmware layout
+
+A Cargo workspace like DroidPowerSense's:
+
+| Crate | Path | Contents |
+|---|---|---|
+| `wcan-core` | `src/core/` | All logic, `no_std`, no heap, host-tested: packet codec, batching, sequence tracking, peer table, forwarding queues, loop detection, config parsing and storage format, console commands, LinkStatus assembly. Depends on PunderCAN's crate. |
+| `wcan-firmware` | `src/firmware/` | Thin adapters only: TWAI, ESP-NOW, flash, USB console, the OTA glue. Embassy tasks wire them to the core. |
+
+- Target `riscv32imc-unknown-none-elf` (the C3 has no atomic instructions: use
+  `portable-atomic` or critical-section mutexes, never `core::sync::atomic` read-modify-write).
+- 4 MB flash: bootloader with rollback (a C3 build of DPS's ESP-IDF bootloader settings), two OTA
+  slots, otadata, a config sector and the update marker sector.
+- `cargo test` runs the core's host tests, including a simulated network of several gateways and
+  monitors with lossy links. `cargo fw` builds the firmware, `cargo flash` flashes and monitors
+  (aliases as in DPS).
+- CI: fmt, clippy (host and firmware), `cargo test`, a coverage threshold, and the firmware
+  build, each job in `CI Result`'s `needs`.
+
+## Shared Rust DroneCAN crate
+
+Agreed with the DPS and PunderCAN sessions on 2026-12-21; the details are settled in the PunderCAN
+PR.
+
+- **Where:** PunderCAN `rust/`, not exported to PlatformIO (`library.json` `export.include` stays
+  as is). One tag versions both languages.
+- **What moves from DPS** (about 3.7k lines, all no_std and allocation-free): bit reader and writer,
+  float16, transfer CRC, frame ID and tail byte, transfer split and reassembly, bit timing, the
+  payload traits, the protocol, file and power types, the `punderworks.*` types split by namespace,
+  the app descriptor and scanner, the update marker, image check, confirmer and the updatee state
+  machine. Chip ID, marker address and sector size become parameters, and DPS's load rule becomes
+  a generic "may update now" input.
+- **What stays in DPS:** its board mapping, param table, service list and idle rule. The crate gets
+  a param-table trait.
+- **Checks:** the crate's signature test (DPS's Rust port of pydronecan's) runs against
+  PunderCAN's own `.uavcan` files, and the IDs against `docs/ids.md`, so a DSDL change not mirrored
+  in Rust fails at once. A golden 80-byte app descriptor fixture is decoded by both the C and the
+  Rust tests. Generating the Rust types from DSDL, like the C side, is preferred but may come
+  after the first PR.
+- **Adapters:** a flash/OTA trait so the esp-bootloader-esp-idf glue is shared between DPS (C5) and
+  WirelessCAN (C3). CAN adapters stay per board: DPS uses the C5's CAN-FD controller in classic
+  mode, WirelessCAN the C3's TWAI.
+
+## Client library (C++)
+
+A separate repo, depending on PunderCAN. Specified here because it shares the wire protocol; built
+after the gateway works.
+
+- `EspNowBus`: a PunderCAN `CanBus` whose frames go over the air. With it, any ESP32 runs a full
+  PunderCAN node with no CAN hardware.
+- Gateway mode for Amidala: TWAI plus the air with the same forwarding rules (split horizon, loop
+  detection), so Amidala's body bus joins the network.
+- Monitor mode: every frame with its sender, `time_us`, receive time and RSSI, plus per-sender loss
+  and duplicate counts, for Amidala's CAN monitor and logs.
+- Coexists with a WCB stack on the same radio and channel during the switch from WCB.
+
+## PRs
+
+1. This document, and AGENTS.md updated for Rust.
+2. PunderCAN: the `rust/` crate extracted from DPS, then DPS adopts it (DPS and PunderCAN sessions).
+3. Skeleton: workspace, toolchain pin, CI, firmware that boots and logs on the USB console.
+4. Core: codec and golden vectors, sequence tracking, peers, batching, forwarding, loop detection,
+   with the simulated network test.
+5. Adapters: TWAI, ESP-NOW, config storage and console. End-to-end bridging works here.
+6. DroneCAN node and LinkStatus (after the PunderCAN DSDL PR).
+7. Firmware update over CAN.
+8. Client library, then Amidala's enable option (Amidala session).
+
+## Open
+
+- Node ID range for WirelessCAN boards (40–49 proposed), and Amidala's Wi-Fi mode and channel:
+  asked of the Amidala session.
+- Whether Amidala running WCBClient (which overwrites the Wi-Fi MAC) and this protocol at once
+  needs anything beyond adding that MAC to the peer list.
+
+### Bench checklist
+
+Adds to the hardware checklist in PCB/README.md:
+
+- TWAI at 1 Mbit/s against Amidala and a DPS; 11-bit and RTR frames forwarded.
+- Latency, wire to wire through the air, at idle and under load.
+- Full 1 Mbit/s bus load: dropped frames, at each candidate `phy_rate`. If the C3 drops frames, the
+  ESP32-S3 is the hardware upgrade (PCB/README.md).
+- Firmware update of a dome node through the air, and of a gateway itself.
+- Loop detection with two gateways deliberately on one wire.
+- Coexistence with a WCB network on the same channel.
+- Range and RSSI through the dome with the board in its enclosure.

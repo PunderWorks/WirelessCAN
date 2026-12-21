@@ -18,8 +18,11 @@ changing the hardware, and add to it rather than re-deciding something already s
   `PCB/datasheets/` the manufacturer datasheets (fetched with the `pcb-design` skill's
   `datasheet.py`, with source URL and hash in `manifest.json`), and the KiCad project
   (`WirelessCAN.*`) lives beside them.
-- `src/` (with `include/` and `test/` once they exist) — firmware (PlatformIO, ESP32). Not
-  started yet.
+- `docs/firmware.md` — the firmware design: forwarding rules, the ESP-NOW wire protocol, config
+  and the plan. Read it before changing the firmware, and add to it rather than re-deciding.
+- `src/` — firmware (Rust, ESP32-C3), a Cargo workspace like DroidPowerSense's: `src/core/`
+  (`wcan-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`wcan-firmware`, thin
+  adapters). Not started yet.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL
   exported from it).
 - `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
@@ -57,20 +60,25 @@ The electrical design is Stackup KDL, not KiCad schematics (there are none). Har
 
 ## Firmware (once it exists)
 
+Rust on DroidPowerSense's stack (esp-hal, esp-rtos/embassy, esp-radio for ESP-NOW). The DroneCAN
+code comes from PunderCAN's shared Rust crate (`rust/` in PunderCAN), pinned by tag; don't copy
+DroneCAN types or logic into this repo. The ESP-NOW wire protocol in `docs/firmware.md` is shared
+with the C++ client library: change it only with a version bump and updated golden vectors.
+
 **Test coverage**
-- All new logic gets unit tests in `test/`, running on the native PlatformIO environment
-  (`pio test -e native`) with no hardware. Do not add test dependencies that need Arduino or
-  physical hardware.
-- Keep hardware-touching code (TWAI, ESP-NOW and NVS wrappers) thin; put frame filtering,
-  packing, routing and loop prevention in plain, hardware-agnostic code that is compiled and
-  covered natively.
+- All new logic gets unit tests that run on the host (`cargo test`) with no hardware. Do not add
+  test dependencies that need the ESP32 or physical hardware.
+- Keep hardware-touching code (TWAI, ESP-NOW, flash and USB console adapters) thin; put packing,
+  batching, sequence tracking, forwarding, loop detection and config parsing in `wcan-core`.
 - Every bug fix gets a regression test that would have caught it.
 - Coverage thresholds catch regressions; they are not targets. Don't lower one to get a PR
   through.
 
 **Build verification**
-- Verify the real firmware build locally (`pio run`) before pushing. Fix a broken build before
+- Verify the real firmware build locally (`cargo fw`) before pushing. Fix a broken build before
   opening or merging a PR.
+- The C3 is `riscv32imc`, with no atomic instructions: use `portable-atomic` or critical-section
+  mutexes.
 
 ## Git workflow
 
