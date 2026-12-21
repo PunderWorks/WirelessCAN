@@ -1,14 +1,19 @@
-//! State the tasks share: the board (gateway and node), the CAN status, and the signals that wake
-//! the transmit paths. Every lock is a short critical section that never awaits.
+//! State the tasks share: the board (gateway and node), the CAN status, the flash, and the
+//! signals that wake the transmit paths and the node. Every board and wire lock is a short
+//! critical section that never awaits; the flash is behind an async mutex, since erasing takes
+//! tens of milliseconds.
 
 use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use wcan_core::board::Board;
 use wcan_core::console::WireStatus;
+
+use crate::storage::Storage;
 
 type Shared<T> = Mutex<CriticalSectionRawMutex, RefCell<T>>;
 
@@ -27,6 +32,11 @@ static WIRE: Shared<WireStatus> = Mutex::new(RefCell::new(WireStatus {
 pub static WIRE_READY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// Something for the air was queued, so its deadline may be sooner.
 pub static AIR_READY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// A frame reached the node: a firmware update may have a chunk to write or a request to send.
+pub static NODE_READY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// The settings record and the OTA slots; `None` without usable flash.
+pub static STORAGE: AsyncMutex<CriticalSectionRawMutex, Option<Storage>> = AsyncMutex::new(None);
 
 pub fn now_us() -> u64 {
     Instant::now().as_micros()

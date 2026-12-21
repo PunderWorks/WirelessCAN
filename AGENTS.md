@@ -22,7 +22,10 @@ changing the hardware, and add to it rather than re-deciding something already s
   and the plan. Read it before changing the firmware, and add to it rather than re-deciding.
 - `src/` — firmware (Rust, ESP32-C3), a Cargo workspace like DroidPowerSense's: `src/core/`
   (`wcan-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`wcan-firmware`, thin
-  adapters). Not started yet.
+  adapters).
+- `bootloader/` — the ESP-IDF bootloader with rollback and the two-slot partition table, for
+  firmware updates over CAN; `espflash.toml` points `cargo flash` at them. Rebuild it only as its
+  README says.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL
   exported from it).
 - `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
@@ -58,7 +61,7 @@ The electrical design is Stackup KDL, not KiCad schematics (there are none). Har
   `python3 scripts/pcb/export_production.py` (see "Regenerating production files" in
   `PCB/README.md`) after syncing the PCB, and commit them with the change.
 
-## Firmware (once it exists)
+## Firmware
 
 Rust on DroidPowerSense's stack (esp-hal, esp-rtos/embassy, esp-radio for ESP-NOW). The DroneCAN
 code comes from PunderCAN's shared Rust crate (`rust/` in PunderCAN), pinned by tag; don't copy

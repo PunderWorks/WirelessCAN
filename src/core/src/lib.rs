@@ -24,4 +24,5 @@ pub mod protocol;
 mod ring;
 pub mod sequence;
 pub mod settings;
+pub mod update;
 pub mod wire_queue;

@@ -14,6 +14,7 @@ cargo test        # host tests for wcan-core
 cargo fw          # build the ESP32-C3 firmware
 cargo fw-clippy   # lint it
 cargo flash       # build, flash over USB-C and show the log (cargo install espflash --locked)
+                  # with the rollback bootloader and two-slot table in bootloader/
 ```
 
 Logs go to the USB-C port (the C3's USB Serial/JTAG); `ESP_LOG` in `.cargo/config.toml` sets the

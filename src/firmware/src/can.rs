@@ -17,7 +17,7 @@ use pundercan::dronecan::bit_timing::{ESP32_TWAI_1M, ESP32_TWAI_500K, TwaiTiming
 use wcan_core::frame::Frame;
 use wcan_core::settings::Bitrate;
 
-use crate::shared::{AIR_READY, WIRE_READY, now_us, with_board, with_wire};
+use crate::shared::{AIR_READY, NODE_READY, WIRE_READY, now_us, with_board, with_wire};
 
 /// PunderCAN's TWAI timing (80 % sample point) for the configured bit rate.
 pub fn baud_rate(bitrate: Bitrate) -> BaudRate {
@@ -87,6 +87,7 @@ async fn receive(rx: &mut TwaiRx<'static, Async>) {
                 // The frame goes to the air, and the node's answer to a request also to the wire.
                 AIR_READY.signal(());
                 WIRE_READY.signal(());
+                NODE_READY.signal(());
             }
             Err(e) => warn!("CAN receive: {e:?}"),
         }
