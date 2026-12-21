@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# PunderCAN's shared Rust crate: CRC-32 for the settings record, the node ID blocks, and (later)
+# the DroneCAN node.
+pundercan = { git = "https://github.com/PunderWorks/PunderCAN", tag = "v0.7.0" }
 
 [dev-dependencies]
 # The golden protocol vectors (protocol/vectors/*.json) are JSON.

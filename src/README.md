@@ -18,3 +18,21 @@ cargo flash       # build, flash over USB-C and show the log (cargo install espf
 
 Logs go to the USB-C port (the C3's USB Serial/JTAG); `ESP_LOG` in `.cargo/config.toml` sets the
 level at build time.
+
+## Setting up a droid's network
+
+The same port carries the setup console (type `help`). For each board, read its MAC with `mac`.
+Then, on every board:
+
+```
+set network_id new          # on the first board only; then copy its ID to the others:
+set network_id 0x1A2B3C4D
+set channel 1               # Amidala's soft AP channel
+set node_id 40              # 40-49, a different one per board
+peer add 02:xx:xx:xx:xx:xx  # every other board in the droid (and Amidala, once it joins)
+save
+reboot
+```
+
+`stats` shows the link: frames each way, drops, echoes and every peer's state. The settings and
+their checks are in [docs/firmware.md](../docs/firmware.md#network-setup-and-config).
