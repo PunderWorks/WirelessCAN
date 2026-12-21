@@ -34,7 +34,7 @@ Decided with Jessica on 2026-12-21 unless marked otherwise.
 | Single hop, no relaying | Every air node hears every other directly. |
 | No filtering | Every frame goes to every node, so Amidala can log everything. |
 | One isolated network per droid | Set up once over the USB console or web installer: a network ID and the list of peer MACs. No encryption. |
-| Static node IDs | Set per board in config. Clear of Amidala (10), DPS (60–62) and the bridge block (70–99). |
+| Static node IDs, block 40–49 | Set per board in config. The block is clear of Amidala (10), DPS (60–62) and the bridge block (70–99), and goes into PunderCAN's `punder_can/node_ids.h` so every board checks the same numbers. |
 | Replaces the WCB link, coexists with it | Own packet format on the same channel. WCB packets are ignored, and WCB ignores ours. |
 | Separate client library | A C++ PunderCAN `CanBus` adapter over ESP-NOW, plus a monitor mode. Amidala adopts it behind an enable option. Any ESP32 without CAN ports can then be a node. |
 | Classic CAN 2.0, 1 Mbit/s, 80 % sample point | PunderCAN's bit timing. 29-bit frames are the norm; 11-bit and RTR frames are forwarded too. |
@@ -152,8 +152,8 @@ over WebSerial). Stored in a flash sector of its own, with a magic and CRC-32.
 |---|---|---|
 | `network_id` | none (the board doesn't use the air until set) | `u32`; the web installer generates one per droid |
 | `peers` | empty | Up to 6 MACs (the LinkStatus cap). A packet from any other MAC is dropped. |
-| `channel` | 1 | Must match every peer, and Amidala's Wi-Fi channel when Amidala is a peer |
-| `node_id` | none (the node stays off the bus until set) | Static; proposed range for WirelessCAN boards 40–49 (to be confirmed with Amidala) |
+| `channel` | 1 | Must match every peer. Amidala's soft AP sets its channel (`wifichannel`, default 1, which WCB boards also use). |
+| `node_id` | none (the node stays off the bus until set) | 40–49; the console refuses anything else |
 | `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks |
 | `batch_us` | 1000 | |
 | `phy_rate` | chosen on the bench | |
@@ -261,9 +261,22 @@ after the gateway works.
   PunderCAN node with no CAN hardware.
 - Gateway mode for Amidala: TWAI plus the air with the same forwarding rules (split horizon, loop
   detection), so Amidala's body bus joins the network.
-- Monitor mode: every frame with its sender, `time_us`, receive time and RSSI, plus per-sender loss
-  and duplicate counts, for Amidala's CAN monitor and logs.
-- Coexists with a WCB stack on the same radio and channel during the switch from WCB.
+- Monitor mode, for Amidala's CAN monitor and logs. A pull-style API: Amidala polls a ring of
+  received frames from its loop rather than taking callbacks from the Wi-Fi task. Each entry has:
+  - the receive time (µs) and the sender's `time_us`;
+  - the gateway it came through (MAC and node ID, from its `HELLO`);
+  - the raw ID, flags, DLC and data (Amidala decodes DroneCAN itself);
+  - RSSI and the packet's sequence number.
+
+  Per link: packets received, lost (sequence gaps), duplicates, packets rejected (bad magic,
+  version, network ID or length) and WCB packets ignored.
+- Reports the Wi-Fi MAC actually in use at runtime, for the peer lists. On Amidala that is
+  WCBClient's MAC while WCB Client is on (WCBClient sets it from the WCB device ID) and the factory
+  eFuse MAC otherwise.
+- Coexists with a WCB stack (Amidala uses WCBClient 1.9.6) on the same radio and channel during
+  the switch from WCB. Amidala runs `WIFI_AP_STA` with its own soft AP and never joins a router,
+  so ESP-NOW rides the AP's channel.
+- Amidala builds it only for the ESP32-S3 V2 and later (`AMIDALA_HAS_CAN`).
 
 ## PRs
 
@@ -279,10 +292,9 @@ after the gateway works.
 
 ## Open
 
-- Node ID range for WirelessCAN boards (40–49 proposed), and Amidala's Wi-Fi mode and channel:
-  asked of the Amidala session.
-- Whether Amidala running WCBClient (which overwrites the Wi-Fi MAC) and this protocol at once
-  needs anything beyond adding that MAC to the peer list.
+- If Amidala's WCB device ID changes, so does its MAC, and every board's peer list needs the new
+  one. Whether the installer should warn about that, or Amidala should keep a fixed MAC for
+  WirelessCAN, is decided with the client library.
 
 ### Bench checklist
 
