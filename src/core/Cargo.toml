@@ -1,0 +1,10 @@
+[package]
+name = "wcan-core"
+version = "0.1.0"
+description = "Hardware-free WirelessCAN logic: everything the firmware decides, tested on the host."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

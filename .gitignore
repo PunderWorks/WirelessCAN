@@ -1,3 +1,6 @@
+# Cargo build output (the firmware workspace)
+/target/
+
 # PlatformIO build artifacts
 .pio/
 

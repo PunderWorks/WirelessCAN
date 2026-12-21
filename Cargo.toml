@@ -1,0 +1,26 @@
+# Firmware workspace. `wcan-core` is the hardware-free logic, tested on the host with `cargo test`;
+# `wcan-firmware` is the ESP32-C3 binary, built with `cargo fw` (see .cargo/config.toml). Only
+# wcan-core is a default member, so a plain `cargo test` or `cargo build` never builds the firmware
+# for the host. The design is in docs/firmware.md.
+[workspace]
+resolver = "3"
+members = ["src/core", "src/firmware"]
+default-members = ["src/core"]
+# The Stackup checker is its own Cargo project, pinned separately (ci/stackup/Cargo.lock).
+exclude = ["ci/stackup"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+[profile.dev]
+# Unoptimised code is too slow and too large for the ESP32-C3.
+opt-level = "s"
+
+[profile.release]
+debug = true
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
