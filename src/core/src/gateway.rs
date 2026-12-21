@@ -109,14 +109,16 @@ impl Gateway {
         })
     }
 
-    /// A frame received from the local bus.
-    pub fn on_wire_frame(&mut self, frame: Frame, now_us: u64) {
+    /// A frame received from the local bus. Returns false if it was dropped as an echo.
+    pub fn on_wire_frame(&mut self, frame: Frame, now_us: u64) -> bool {
         if self.put_on_wire.take(&frame, now_us, |_| true)
             || self.wire.take_from_air(&frame, |_| true)
         {
-            return self.echo();
+            self.echo();
+            return false;
         }
         self.air.push(frame, now_us);
+        true
     }
 
     /// A frame from this board's own node: TWAI doesn't hear its own frames, so it goes to the wire
@@ -128,6 +130,19 @@ impl Gateway {
 
     /// An ESP-NOW payload received from `mac`. Accepted frames are queued for the wire.
     pub fn on_air_packet(&mut self, mac: &Mac, payload: &[u8], rssi_dbm: i8, now_us: u64) {
+        self.on_air_packet_with(mac, payload, rssi_dbm, now_us, |_| {});
+    }
+
+    /// [`Gateway::on_air_packet`], also handing each accepted frame to `accepted` (the board's own
+    /// node, which TWAI can't show the frames this gateway transmits).
+    pub fn on_air_packet_with(
+        &mut self,
+        mac: &Mac,
+        payload: &[u8],
+        rssi_dbm: i8,
+        now_us: u64,
+        mut accepted: impl FnMut(&Frame),
+    ) {
         let (header, body) = match decode(payload) {
             Ok(decoded) => decoded,
             Err(DecodeError::Foreign) => {
@@ -162,6 +177,7 @@ impl Gateway {
                         continue;
                     }
                     self.wire.push(frame, Origin::Air(peer));
+                    accepted(&frame);
                 }
             }
         }
@@ -274,6 +290,13 @@ impl Gateway {
 
     pub fn peers(&self) -> impl Iterator<Item = &Peer> {
         self.peers.iter()
+    }
+
+    /// True while the board has peers and is past `grace_us` since it started, but one of them
+    /// isn't online.
+    pub fn peer_missing(&self, now_us: u64, grace_us: u64) -> bool {
+        now_us.saturating_sub(self.started_us) >= grace_us
+            && self.peers.iter().any(|p| !p.is_online(now_us))
     }
 }
 
@@ -552,6 +575,34 @@ mod tests {
             g.on_wire_frame(ext(24, 0), 10);
         }
         assert_eq!(g.stats().air_queue_dropped, 80 - 72);
+    }
+
+    #[test]
+    fn hands_accepted_air_frames_to_the_node() {
+        let mut g = gateway();
+        online(&mut g, 0);
+        let mut seen = Vec::new();
+        let p = frames_packet(1, &[ext(24, 1), ext(24, 2)]);
+        g.on_air_packet_with(&PEER, &p, -50, 10, |f| seen.push(*f));
+        g.on_air_packet_with(&PEER, &p, -50, 11, |f| seen.push(*f)); // a duplicate packet
+        assert_eq!(seen, [ext(24, 1), ext(24, 2)]);
+        assert!(g.on_wire_frame(ext(24, 9), 12));
+        let f = g.next_wire_frame(13).unwrap();
+        assert!(!g.on_wire_frame(f, 14), "an echo");
+    }
+
+    #[test]
+    fn a_peer_is_missing_after_the_grace_period() {
+        let mut g = gateway();
+        assert!(!g.peer_missing(1_000, 5_000_000));
+        assert!(g.peer_missing(5_000_000, 5_000_000));
+        online(&mut g, 5_000_000);
+        assert!(!g.peer_missing(5_000_001, 5_000_000));
+        let alone = Gateway::new(config(), &[], 0).unwrap();
+        assert!(
+            !alone.peer_missing(10_000_000, 5_000_000),
+            "no peers, none missing"
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use wcan_core::peers::{MAX_PEERS, Mac};
 use wcan_core::protocol::MAX_PAYLOAD;
 use wcan_core::settings::{PhyRate, Settings};
 
-use crate::shared::{AIR_READY, WIRE_READY, now_us, with_gateway};
+use crate::shared::{AIR_READY, WIRE_READY, now_us, with_board};
 
 static CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
 
@@ -74,8 +74,10 @@ pub async fn receive(mut rx: EspNowReceiver) {
     loop {
         let r = rx.receive_async().await;
         let rssi = r.info.rx_control.rssi.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
-        with_gateway(|g| g.on_air_packet(&r.info.src_address, r.data(), rssi, now_us()));
+        with_board(|b| b.on_air_packet(&r.info.src_address, r.data(), rssi, now_us()));
+        // The frames go to the wire, and the node's answer to a request also to the air.
         WIRE_READY.signal(());
+        AIR_READY.signal(());
     }
 }
 
@@ -84,7 +86,8 @@ pub async fn transmit(mut tx: EspNowSender) {
     let mut buf = [0u8; MAX_PAYLOAD];
     loop {
         let mut dest = [[0u8; 6]; MAX_PEERS];
-        let next = with_gateway(|g| {
+        let next = with_board(|b| {
+            let g = b.gateway_mut();
             let now = now_us();
             let out = g.poll_air(now, &mut buf);
             let mut n = 0;
@@ -107,7 +110,7 @@ pub async fn transmit(mut tx: EspNowSender) {
             Some(Outgoing::Frames(len)) => {
                 for mac in &dest[..peers] {
                     let ok = send(&mut tx, mac, &buf[..len]).await;
-                    with_gateway(|g| g.on_air_sent(ok));
+                    with_board(|b| b.gateway_mut().on_air_sent(ok));
                 }
             }
             None => {

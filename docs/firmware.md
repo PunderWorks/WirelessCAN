@@ -215,21 +215,33 @@ The board has no LEDs or buttons, so its state is visible in three places: the U
 | `can::run` | Owns the TWAI. Receives into the gateway and transmits its frames one at a time (so its priority order holds). On bus-off it stops both, recovers and starts again. |
 | `radio::receive` | ESP-NOW packets into the gateway. |
 | `radio::transmit` | Sends what the gateway has due: HELLO broadcast, FRAMES unicast to each online peer; reports each acknowledgement. Sleeps until the gateway's next deadline or new frames. |
+| `node::run` | Ticks the board's node: NodeStatus and LinkStatus when due (at least every 100 ms, so an off-the-air board also discards what its gateway would send). |
 | `console::run` | The setup console. |
 
-The gateway sits behind a critical-section mutex; every lock is short and never awaits. esp-radio
+The tasks share a `Board` (`wcan_core::board`): the gateway and, when `node_id` is set, the node.
+It sits behind a critical-section mutex; every lock is short and never awaits. esp-radio
 needs a 64 KiB heap for its buffers; the forwarding logic itself never allocates.
 
 ## The gateway's DroneCAN node
 
-From the shared crate:
+`wcan_core::node`, from the shared crate. The board has a node only when `node_id` is set, and it
+runs whether or not the board is on the air.
 
-- NodeStatus (1 s) and GetNodeInfo, named `com.punderworks.wirelesscan`, with the PunderWorks app
-  descriptor.
-- Health: OK; WARNING when a configured peer is offline or a loop is suspected; ERROR when CAN is
-  bus-off.
-- **`punderworks.wireless.LinkStatus`** (message 20700, priority 24, 1 Hz). Draft, to be added in
-  a PunderCAN PR:
+- It listens for 1.5 s after starting before it transmits. A NodeStatus from its own ID while it
+  listens, or later with an uptime more than a second off its own, means another node has the ID:
+  it stops transmitting until restarted, and `stats` says so.
+- NodeStatus every second at priority 24: mode OPERATIONAL, the vendor-specific status code the
+  number of online peers.
+- GetNodeInfo answered with the name `com.punderworks.wirelesscan`, the PunderWorks app descriptor
+  (placed in `.flash.appdesc.punderworks`, as on DPS, so GetNodeInfo and the image can't
+  disagree), hardware version 1.0 and the eFuse MAC zero-padded as the unique ID.
+- Health: OK; WARNING when a configured peer is offline (after a 5 s grace period from boot) or an
+  echo was counted in the last 10 s; ERROR when CAN is bus-off.
+- The node sees every frame the gateway takes from the wire and puts on it from the air, since
+  TWAI doesn't show a controller its own transmissions. Its own frames go to both the wire and the
+  air, like any frame from this bus.
+- **`punderworks.wireless.LinkStatus`** (message 20700, priority 24, 1 Hz), in PunderCAN since
+  v0.7.0. A configured peer not heard yet reports node 0, role 0 and `last_heard_ms` 65535.
 
   ```
   # punderworks.wireless.LinkStatus (20700)
@@ -256,9 +268,9 @@ From the shared crate:
   uint32 packets_duplicate
   ```
   The fixed part is 19 bytes and each peer 17: about 70 bytes (11 frames) with three peers, and
-  121 bytes (18 frames) at the cap of 6. The cap is there because a queued frame holds a libcanard
-  pool block until sent, and a receiver holds about as many while reassembling: the gateway's pool
-  and transmit queue are sized for a full LinkStatus on a busy bus, and a failed queue is counted.
+  121 bytes (18 frames) at the cap of 6. The cap keeps it within what a receiver (libcanard on
+  Amidala) holds while reassembling. On the board, the node's frames go into the gateway's wire
+  queue (64 frames) and air queue (72), which count what they drop.
 - Firmware update over CAN as an updatee (PunderCAN's flow, the shared crate's updatee). The
   gateway keeps forwarding while it downloads; it restarts only after the image is checked.
 
@@ -361,6 +373,8 @@ Adds to the hardware checklist in PCB/README.md:
 - Latency, wire to wire through the air, at idle and under load.
 - Full 1 Mbit/s bus load: dropped frames, at each candidate `phy_rate`. If the C3 drops frames, the
   ESP32-S3 is the hardware upgrade (PCB/README.md).
+- NodeStatus and LinkStatus from each board on Amidala's monitor; GetNodeInfo answered from the
+  body and through the air; a duplicate `node_id` stops the second board.
 - Firmware update of a dome node through the air, and of a gateway itself.
 - Loop detection with two gateways deliberately on one wire.
 - Coexistence with a WCB network on the same channel.

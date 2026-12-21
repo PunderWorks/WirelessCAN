@@ -1,9 +1,11 @@
 //! WirelessCAN firmware, ESP32-C3.
 //!
-//! Brings up the peripherals and runs the tasks around `wcan_core::gateway::Gateway`:
+//! Brings up the peripherals and runs the tasks around `wcan_core::board::Board` (the gateway and
+//! the board's own DroneCAN node):
 //!
 //! - [`can`]: the TWAI at the configured bit rate (CAN_TX IO6, CAN_RX IO7).
 //! - [`radio`]: ESP-NOW on the configured channel, once the board is set up.
+//! - [`node`]: the node's NodeStatus and LinkStatus, when it has a node ID.
 //! - [`console`]: the setup console on the USB-C port.
 //! - [`storage`]: the settings in flash.
 //!
@@ -15,6 +17,7 @@
 
 mod can;
 mod console;
+mod node;
 mod radio;
 mod shared;
 mod storage;
@@ -28,12 +31,22 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal::twai::{TwaiConfiguration, TwaiMode};
 use esp_hal::usb::usb_serial_jtag::{Config as UsbConfig, UsbSerialJtag};
 use log::{error, info, warn};
+use pundercan::update::descriptor::AppDescriptor;
+use wcan_core::board::Board;
 use wcan_core::build_info::{parse_commit, parse_u8};
 use wcan_core::console::MacFmt;
 use wcan_core::gateway::{self, Gateway};
+use wcan_core::node::{self as can_node, HARDWARE, Identity, Node};
 use wcan_core::settings::Settings;
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+/// The PunderWorks app descriptor (PunderCAN docs/design.md, "Firmware update"): what an updater
+/// matches this image by. `.flash.appdesc.*` follows ESP-IDF's 256-byte descriptor, so it lands at
+/// image offset 0x120. GetNodeInfo reports from it.
+#[used]
+#[unsafe(link_section = ".flash.appdesc.punderworks")]
+pub static DESCRIPTOR: AppDescriptor = can_node::app_descriptor(VERSION, COMMIT);
 
 const VERSION: (u8, u8, u8) = (
     parse_u8(env!("CARGO_PKG_VERSION_MAJOR")),
@@ -109,34 +122,59 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(can::run(twai).unwrap());
     info!("CAN at {} bit/s", settings.bitrate.bits_per_second());
 
-    // The air.
-    if let Some(network_id) = settings.network_id.filter(|_| settings.air_ready()) {
-        let config = gateway::Config {
-            network_id,
-            boot_id: Rng::new().random() as u16,
-            node_id: settings.node_id.unwrap_or(0),
-            sw_version: (major, minor),
-            batch_us: settings.batch_us,
-        };
-        match Gateway::new(config, settings.peers(), shared::now_us()) {
-            Ok(g) => shared::install_gateway(g),
-            Err(e) => error!("peer list: {e:?}"),
-        }
-        match radio::start(p.WIFI, &settings) {
-            Some((tx, rx)) => {
-                spawner.spawn(radio::receive(rx).unwrap());
-                spawner.spawn(radio::transmit(tx).unwrap());
-                info!(
-                    "on the air: network 0x{network_id:08X}, channel {}, {} peer(s)",
-                    settings.channel,
-                    settings.peers().len()
-                );
-            }
-            None => error!("off the air: ESP-NOW failed to start"),
-        }
+    // The board: the gateway, on the air once set up, and the node if it has an ID.
+    let now = shared::now_us();
+    let network_id = settings.network_id.filter(|_| settings.air_ready());
+    let config = gateway::Config {
+        network_id: network_id.unwrap_or(0),
+        boot_id: Rng::new().random() as u16,
+        node_id: settings.node_id.unwrap_or(0),
+        sw_version: (major, minor),
+        batch_us: settings.batch_us,
+    };
+    let peers = if network_id.is_some() {
+        settings.peers()
     } else {
-        warn!("off the air: set network_id and at least one peer on the console (type help)");
+        &[]
+    };
+    let gateway = Gateway::new(config, peers, now).unwrap_or_else(|e| {
+        error!("peer list: {e:?}");
+        Gateway::new(config, &[], now).expect("no peers is a valid list")
+    });
+    let node = settings.node_id.map(|id| {
+        let mut unique_id = [0u8; 16];
+        unique_id[..6].copy_from_slice(&mac);
+        let identity = Identity {
+            descriptor: DESCRIPTOR,
+            hardware: HARDWARE,
+            unique_id,
+        };
+        info!("DroneCAN node {id}");
+        Node::new(id, identity, now)
+    });
+    if node.is_none() {
+        warn!("no DroneCAN node: set node_id on the console for NodeStatus and LinkStatus");
     }
+
+    // The air. The board goes in before any task that uses it starts.
+    let radio = network_id.and_then(|_| radio::start(p.WIFI, &settings));
+    let channel = if radio.is_some() { settings.channel } else { 0 };
+    shared::install_board(Board::new(gateway, node, channel));
+    match (network_id, radio) {
+        (Some(network_id), Some((tx, rx))) => {
+            spawner.spawn(radio::receive(rx).unwrap());
+            spawner.spawn(radio::transmit(tx).unwrap());
+            info!(
+                "on the air: network 0x{network_id:08X}, channel {channel}, {} peer(s)",
+                settings.peers().len()
+            );
+        }
+        (Some(_), None) => error!("off the air: ESP-NOW failed to start"),
+        (None, _) => {
+            warn!("off the air: set network_id and at least one peer on the console (type help)")
+        }
+    }
+    spawner.spawn(node::run().unwrap());
 
     loop {
         Timer::after(Duration::from_secs(3600)).await;
