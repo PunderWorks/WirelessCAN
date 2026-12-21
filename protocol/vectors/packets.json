@@ -1,0 +1,310 @@
+{
+  "protocol_version": 1,
+  "note": "Golden packets for WirelessCAN's ESP-NOW protocol (docs/firmware.md, 'Wire protocol'). The Rust firmware and the C++ client library both decode every entry, and re-encode the valid ones byte for byte. Change only with the protocol.",
+  "packets": [
+    {
+      "name": "frames_mixed",
+      "description": "An extended data frame, an empty standard frame, standard and extended remote frames.",
+      "hex": "a54301000100ed5eefbe3412efcdab8934120038080102030405060708ff070000002301004004ffffff7f08",
+      "header": {
+        "kind": "frames",
+        "network_id": 1592590337,
+        "boot_id": 48879,
+        "seq": 4660,
+        "time_us": 2309737967
+      },
+      "frames": [
+        {
+          "id": 402657844,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0102030405060708"
+        },
+        {
+          "id": 2047,
+          "extended": false,
+          "remote": false,
+          "dlc": 0,
+          "data": ""
+        },
+        {
+          "id": 291,
+          "extended": false,
+          "remote": true,
+          "dlc": 4,
+          "data": ""
+        },
+        {
+          "id": 536870911,
+          "extended": true,
+          "remote": true,
+          "dlc": 8,
+          "data": ""
+        }
+      ]
+    },
+    {
+      "name": "frames_full",
+      "description": "18 extended frames with 8 bytes each: exactly 250 bytes.",
+      "hex": "a54301000100ed5eefbe3412efcdab89000000300800000000000000000100003008010101010101010102000030080202020202020202030000300803030303030303030400003008040404040404040405000030080505050505050505060000300806060606060606060700003008070707070707070708000030080808080808080808090000300809090909090909090a000030080a0a0a0a0a0a0a0a0b000030080b0b0b0b0b0b0b0b0c000030080c0c0c0c0c0c0c0c0d000030080d0d0d0d0d0d0d0d0e000030080e0e0e0e0e0e0e0e0f000030080f0f0f0f0f0f0f0f1000003008101010101010101011000030081111111111111111",
+      "header": {
+        "kind": "frames",
+        "network_id": 1592590337,
+        "boot_id": 48879,
+        "seq": 4660,
+        "time_us": 2309737967
+      },
+      "frames": [
+        {
+          "id": 268435456,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0000000000000000"
+        },
+        {
+          "id": 268435457,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0101010101010101"
+        },
+        {
+          "id": 268435458,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0202020202020202"
+        },
+        {
+          "id": 268435459,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0303030303030303"
+        },
+        {
+          "id": 268435460,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0404040404040404"
+        },
+        {
+          "id": 268435461,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0505050505050505"
+        },
+        {
+          "id": 268435462,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0606060606060606"
+        },
+        {
+          "id": 268435463,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0707070707070707"
+        },
+        {
+          "id": 268435464,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0808080808080808"
+        },
+        {
+          "id": 268435465,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0909090909090909"
+        },
+        {
+          "id": 268435466,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0a0a0a0a0a0a0a0a"
+        },
+        {
+          "id": 268435467,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0b0b0b0b0b0b0b0b"
+        },
+        {
+          "id": 268435468,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0c0c0c0c0c0c0c0c"
+        },
+        {
+          "id": 268435469,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0d0d0d0d0d0d0d0d"
+        },
+        {
+          "id": 268435470,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0e0e0e0e0e0e0e0e"
+        },
+        {
+          "id": 268435471,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "0f0f0f0f0f0f0f0f"
+        },
+        {
+          "id": 268435472,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "1010101010101010"
+        },
+        {
+          "id": 268435473,
+          "extended": true,
+          "remote": false,
+          "dlc": 8,
+          "data": "1111111111111111"
+        }
+      ]
+    },
+    {
+      "name": "hello_gateway",
+      "description": "A gateway's HELLO: node 40, up an hour, version 0.1, 250-byte payloads.",
+      "hex": "a54301010100ed5eefbe3412efcdab890028100e00000001fa00",
+      "header": {
+        "kind": "hello",
+        "network_id": 1592590337,
+        "boot_id": 48879,
+        "seq": 4660,
+        "time_us": 2309737967
+      },
+      "hello": {
+        "role": "gateway",
+        "node_id": 40,
+        "uptime_s": 3600,
+        "sw_version": [
+          0,
+          1
+        ],
+        "max_payload": 250
+      }
+    },
+    {
+      "name": "hello_monitor",
+      "description": "A monitor without a node ID.",
+      "hex": "a54301010100ed5eefbe3412efcdab890200050000000102fa00",
+      "header": {
+        "kind": "hello",
+        "network_id": 1592590337,
+        "boot_id": 48879,
+        "seq": 4660,
+        "time_us": 2309737967
+      },
+      "hello": {
+        "role": "monitor",
+        "node_id": 0,
+        "uptime_s": 5,
+        "sw_version": [
+          1,
+          2
+        ],
+        "max_payload": 250
+      }
+    },
+    {
+      "name": "wcb_packet",
+      "description": "Not our magic: a WCB packet starts with its password.",
+      "hex": "52324432706173730000000000000000",
+      "error": "foreign"
+    },
+    {
+      "name": "empty",
+      "description": "No bytes.",
+      "hex": "",
+      "error": "foreign"
+    },
+    {
+      "name": "short_header",
+      "description": "15 bytes.",
+      "hex": "a54301000100ed5eefbe3412efcdab",
+      "error": "too_short"
+    },
+    {
+      "name": "too_long",
+      "description": "251 bytes.",
+      "hex": "a54301000100ed5eefbe3412efcdab8900010020020102000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "error": "too_long"
+    },
+    {
+      "name": "version_2",
+      "description": "An unknown protocol version.",
+      "hex": "a54302000100ed5eefbe3412efcdab8900010020020102",
+      "error": "unsupported_version"
+    },
+    {
+      "name": "kind_9",
+      "description": "An unknown packet kind.",
+      "hex": "a54301090100ed5eefbe3412efcdab8900010020020102",
+      "error": "unknown_kind"
+    },
+    {
+      "name": "no_frames",
+      "description": "A FRAMES header alone.",
+      "hex": "a54301000100ed5eefbe3412efcdab89",
+      "error": "no_frames"
+    },
+    {
+      "name": "truncated_record",
+      "description": "The last data byte is missing.",
+      "hex": "a54301000100ed5eefbe3412efcdab89000100200201",
+      "error": "truncated"
+    },
+    {
+      "name": "reserved_id_bit",
+      "description": "Bit 31 of the ID is set.",
+      "hex": "a54301000100ed5eefbe3412efcdab89000100a000",
+      "error": "bad_record"
+    },
+    {
+      "name": "dlc_9",
+      "description": "A data length over 8.",
+      "hex": "a54301000100ed5eefbe3412efcdab890001002009000000000000000000",
+      "error": "bad_record"
+    },
+    {
+      "name": "standard_id_too_big",
+      "description": "An 11-bit frame with ID 0x800.",
+      "hex": "a54301000100ed5eefbe3412efcdab890008000000",
+      "error": "bad_record"
+    },
+    {
+      "name": "hello_short",
+      "description": "A HELLO missing its last byte.",
+      "hex": "a54301010100ed5eefbe3412efcdab890028010000000001fa",
+      "error": "too_short"
+    },
+    {
+      "name": "hello_role_3",
+      "description": "An unknown role.",
+      "hex": "a54301010100ed5eefbe3412efcdab890328010000000001fa00",
+      "error": "unknown_role"
+    }
+  ]
+}
