@@ -68,7 +68,9 @@ pub struct Header {
     pub network_id: u32,
     /// Random and nonzero at each boot of the sender.
     pub boot_id: u32,
-    /// +1 per packet the sender sends, of any kind, from 0 at boot.
+    /// For a HELLO or FRAMES, +1 per packet the sender sends this receiver, starting above every
+    /// number it has sent anyone when it adds the receiver to its table. An ANNOUNCE has its own
+    /// count, which receivers don't track.
     pub seq: u32,
     /// The sender's clock (µs, wrapping) when the packet's first frame arrived, or when it was
     /// sent. For monitors; never used to decide anything.
