@@ -187,6 +187,23 @@ jobs:
       - name: Build ESP32-C3 firmware
         run: cargo build --locked -p wcan-firmware --release --target riscv32imc-unknown-none-elf
 
+  # ── Changelog ─────────────────────────────────────────────────────────────
+  # Runs on every PR, whatever it touches (it takes seconds): CHANGELOG.md must
+  # have a dated entry for the version in src/firmware/Cargo.toml, so a version
+  # bump can't land without its release notes. See "Releases" in AGENTS.md.
+  changelog:
+    name: Changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Test the changelog script
+        run: python3 -m unittest scripts/test_changelog.py -v
+      - name: Check CHANGELOG.md has an entry for this version
+        run: python3 scripts/changelog.py check
+
   # ── Single required check ─────────────────────────────────────────────────
   # The one status check to require on main. Jobs above may be skipped when a
   # PR doesn't touch their area; this job always runs and fails if any job
@@ -195,7 +212,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [changes, stackup, scripts, firmware]
+    needs: [changes, stackup, scripts, firmware, changelog]
     runs-on: ubuntu-latest
 
     steps:
