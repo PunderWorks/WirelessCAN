@@ -35,7 +35,7 @@ Decided with Jessica on 2026-12-21 unless marked otherwise.
 | No filtering | Every frame goes to every node, so Amidala can log everything. |
 | One isolated network per droid | Set up once over the USB console or web installer: a network ID and a 128-bit key, the same on every member. Members find each other; there are no MAC lists. Every packet is authenticated with the key (wire protocol v2, decided 2026-12-21), so nobody nearby can inject or replay frames. Frames aren't encrypted: they are droid commands, not secrets. |
 | Static node IDs, block 40–49 | Set per board in config. The block is clear of Amidala (10), DPS (60–62) and the bridge block (70–99), and goes into PunderCAN's `punder_can/node_ids.h` so every board checks the same numbers. |
-| Replaces the WCB link | A device on CAN doesn't run WCB (decided 2026-12-21), so the client library owns the ESP-NOW callbacks. WCB packets on the channel are still ignored, and WCB ignores ours. |
+| Replaces the WCB link | A device never runs WCB and WirelessCAN at once, for now (decided 2026-12-21). On Amidala, turning one on turns the other off. While WirelessCAN is on, WCBClient isn't started, so the client library owns the ESP-NOW callbacks. WCB packets on the channel are still ignored, and WCB ignores ours. |
 | Amidala is the body gateway | Decided 2026-12-21: no WirelessCAN board in the body. Amidala bridges its body bus to the air with the client library's gateway mode, which must keep forwarding while Amidala's loop is busy ([Client library](#client-library-c)). |
 | Separate client library | A C++ PunderCAN `CanBus` adapter over ESP-NOW, plus a monitor mode. Amidala adopts it behind an enable option. Any ESP32 without CAN ports can then be a node. |
 | Classic CAN 2.0, 1 Mbit/s, 80 % sample point | PunderCAN's bit timing. 29-bit frames are the norm; 11-bit and RTR frames are forwarded too. |
@@ -430,8 +430,8 @@ PunderCAN. Specified here because it shares the wire protocol.
   Per link: packets received, lost (sequence gaps), duplicates, packets rejected (bad magic,
   version, network ID or length) and WCB packets ignored.
 - Reports the Wi-Fi MAC in use, for display. With discovery, nothing is configured by MAC.
-- A device on CAN doesn't run WCB, so the library registers the ESP-NOW receive and send
-  callbacks itself. Amidala runs `WIFI_AP_STA` with its own soft AP and never joins a router, so
+- A device never runs WCB and WirelessCAN at once (for now), so while WirelessCAN is on, the
+  library registers the ESP-NOW receive and send callbacks itself. Amidala runs `WIFI_AP_STA` with its own soft AP and never joins a router, so
   ESP-NOW rides the AP's channel.
 - **Gateway mode on Amidala must not depend on its loop.** Amidala is the body gateway, and its
   loop can block for seconds (a Wi-Fi firmware upload, for one). A stalled gateway stops all
@@ -484,8 +484,10 @@ and it registers a send callback too. So coexisting with WCB needs one of:
   filtering ESP-NOW action frames for our magic, and leave the ESP-NOW callbacks to WCBClient.
   It's heavier and can't send, but it doesn't touch WCBClient.
 
-**Decided (Jessica, 2026-12-21): none of these.** A device on CAN doesn't run WCB, so the client
-library registers the ESP-NOW callbacks itself.
+**Decided (Jessica, 2026-12-21): none of these, for now.** A device never runs WCB and WirelessCAN
+at once: on Amidala, turning one on turns the other off. So while WirelessCAN is on, the client
+library registers the ESP-NOW callbacks itself. Running both at once would need one of the options
+above.
 
 ## PRs
 
