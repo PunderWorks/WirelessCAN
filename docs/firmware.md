@@ -291,6 +291,11 @@ needs a 64 KiB heap for its buffers; the forwarding logic itself never allocates
 `wcan_core::node`, from the shared crate. The board has a node only when `node_id` is set, and it
 runs whether or not the board is on the air.
 
+- It is PunderCAN's node core (`dronecan::node_core::Node`, since v0.11.0), with the board's
+  health, LinkStatus and update requests added in `wcan_core::node`. Like every PunderCAN node, it
+  keeps a table of the nodes it hears and asks each GetNodeInfo once (after a delay set by its own
+  ID, so boards don't ask at once). The update's `file.GetInfo` and `file.Read` go as one-try
+  calls; the update times out and retries on its own.
 - It listens for 1.5 s after starting before it transmits. A NodeStatus from its own ID while it
   listens, or later with an uptime more than a second off its own, means another node has the ID:
   it stops transmitting until restarted, and `stats` says so.

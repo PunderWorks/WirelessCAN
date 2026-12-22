@@ -1,22 +1,24 @@
 //! The board's own DroneCAN node (docs/firmware.md, "The gateway's DroneCAN node"): NodeStatus
 //! and LinkStatus once a second, GetNodeInfo answered, and firmware updates over CAN through an
-//! [`Updater`]. Built on PunderCAN's crate.
+//! [`Updater`]. Built on PunderCAN's node core (`dronecan::node_core::Node`), which listens before
+//! it talks, answers GetNodeInfo, publishes NodeStatus and detects another node with this ID: a
+//! NodeStatus from its own ID while it listens for 1.5 s, or later with an uptime more than a
+//! second off its own. It then stops transmitting until restarted.
 //!
-//! Like PunderCAN's C++ node, it listens before it talks: for 1.5 s after starting it only
-//! receives, and a NodeStatus from its own ID in that time (or later, with an uptime more than a
-//! second off its own) means another node has the ID. It then stops transmitting until restarted.
+//! This module adds what is the board's own: its health from the gateway, LinkStatus, and the
+//! update's requests and responses.
 
-use pundercan::dronecan::frame::{Frame as CanFrame, Header, TransferKind, priority};
-use pundercan::dronecan::node::{node_info, with_update};
-use pundercan::dronecan::rx::Reassembler;
-use pundercan::dronecan::signature_for;
-use pundercan::dronecan::tx::{TransferId, frames};
+use pundercan::dronecan::client::{CallHandle, CallSpec};
+use pundercan::dronecan::frame::{Frame as CanFrame, priority};
+use pundercan::dronecan::node::with_update;
+use pundercan::dronecan::node_core::{
+    self, CanBus, Event, LISTEN_MS, NodeEvent, Received, Subscription, identity_from,
+};
+use pundercan::dronecan::tx::TransferId;
 use pundercan::dronecan::types::file::{
     BeginFirmwareUpdate, BeginFirmwareUpdateRequest, BeginFirmwareUpdateResponse, GetInfo, Read,
 };
-use pundercan::dronecan::types::protocol::{
-    GetNodeInfo, GetNodeInfoResponse, Health, NodeStatus, mode,
-};
+use pundercan::dronecan::types::protocol::{GetNodeInfoResponse, Health, NodeStatus, mode};
 use pundercan::dronecan::types::punderworks::wireless::LinkStatus;
 use pundercan::dronecan::types::{Message, Payload, Service};
 use pundercan::update::descriptor::AppDescriptor;
@@ -24,9 +26,13 @@ use pundercan::update::descriptor::AppDescriptor;
 use crate::frame::Frame;
 use crate::update::{Bus, FlashOp, Request, Updater};
 
-/// The largest transfer the node reassembles: a `file.Read` response.
+/// The largest transfer the node reassembles: a `file.Read` response, or another node's
+/// GetNodeInfo answer for the node table.
 const RX_CAPACITY: usize = max(
-    <<Read as Service>::Response as Payload>::MAX_SIZE,
+    max(
+        <<Read as Service>::Response as Payload>::MAX_SIZE,
+        <GetNodeInfoResponse as Payload>::MAX_SIZE,
+    ),
     max(
         <BeginFirmwareUpdateRequest as Payload>::MAX_SIZE,
         <<GetInfo as Service>::Response as Payload>::MAX_SIZE,
@@ -36,6 +42,11 @@ const RX_CAPACITY: usize = max(
 const fn max(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
+
+/// The node core, sized for this board: 16 table rows, one subscription (BeginFirmwareUpdate),
+/// two calls at a time (the update has one in flight), 64 queued frames, three transfers being
+/// received.
+type Core = node_core::Node<16, 2, 1, 2, 8, 4, 64, 3, RX_CAPACITY, 16>;
 
 /// The name GetNodeInfo reports, which firmware images are matched on.
 pub const NAME: &str = "com.punderworks.wirelesscan";
@@ -52,8 +63,11 @@ pub const fn app_descriptor(software: (u8, u8, u8), vcs_commit: u32) -> AppDescr
 }
 
 /// Silent this long after starting (longer than the NodeStatus period).
-pub const LISTEN_US: u64 = 1_500_000;
-pub const STATUS_INTERVAL_US: u64 = 1_000_000;
+pub const LISTEN_US: u64 = LISTEN_MS as u64 * 1000;
+pub const STATUS_INTERVAL_US: u64 = node_core::STATUS_PERIOD_MS as u64 * 1000;
+/// How often the node core is ticked while it runs: its table's GetNodeInfo asks and call
+/// timeouts need no finer timing.
+pub const TICK_US: u64 = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -69,7 +83,7 @@ pub enum State {
 pub struct Condition {
     /// The CAN controller is bus-off: ERROR.
     pub bus_off: bool,
-    /// A configured peer is offline, or an echo was seen recently: WARNING.
+    /// A peer is offline, or an echo was seen recently: WARNING.
     pub degraded: bool,
     /// Reported as the vendor-specific status code.
     pub peers_online: u16,
@@ -85,34 +99,54 @@ pub struct Identity {
     pub unique_id: [u8; 16],
 }
 
+/// The node core's bus: every frame it sends goes to `out` (the board hands it to the gateway).
+struct Out<'a>(&'a mut dyn FnMut(Frame));
+
+impl CanBus for Out<'_> {
+    fn send(&mut self, f: &CanFrame) -> bool {
+        if let Some(frame) = Frame::data(f.id, true, f.data()) {
+            (self.0)(frame);
+        }
+        true
+    }
+}
+
+/// The update request in flight: its call, and the transfer ID the [`Updater`] gave it.
+#[derive(Clone, Copy)]
+struct InFlight {
+    handle: CallHandle,
+    transfer_id: u8,
+}
+
 pub struct Node {
-    id: u8,
-    identity: Identity,
-    state: State,
+    core: Core,
     started_us: u64,
-    rx: Reassembler<3, RX_CAPACITY>,
-    status_tid: TransferId,
+    last_tick_us: u64,
     link_tid: TransferId,
-    next_status_us: u64,
-    /// NodeStatus frames from our own ID that matched our uptime (echoes), for the log.
-    own_echoes: u32,
+    last_link_us: Option<u64>,
     /// Firmware updates; `None` where the firmware can't write flash.
     updater: Option<Updater>,
+    in_flight: Option<InFlight>,
 }
 
 impl Node {
     pub fn new(id: u8, identity: Identity, now_us: u64) -> Self {
+        let mut core = Core::new();
+        let mut id_info = identity_from(&identity.descriptor, identity.hardware.1);
+        id_info.hw_major = identity.hardware.0;
+        id_info.unique_id = identity.unique_id;
+        core.set_identity(id_info);
+        core.subscribe(Subscription::request::<BeginFirmwareUpdate>());
+        core.set_mode(mode::OPERATIONAL);
+        core.start(id, ms(now_us));
         Self {
-            id,
-            identity,
-            state: State::Listening,
+            core,
             started_us: now_us,
-            rx: Reassembler::new(id),
-            status_tid: TransferId::new(0),
+            last_tick_us: now_us,
             link_tid: TransferId::new(0),
-            next_status_us: now_us + LISTEN_US,
-            own_echoes: 0,
+            last_link_us: None,
             updater: None,
+            in_flight: None,
         }
     }
 
@@ -127,33 +161,32 @@ impl Node {
     }
 
     pub fn id(&self) -> u8 {
-        self.id
+        self.core.node_id()
     }
 
     pub fn state(&self) -> State {
-        self.state
+        match self.core.state() {
+            node_core::State::Online => State::Online,
+            node_core::State::IdConflict => State::IdConflict,
+            node_core::State::Listening | node_core::State::Off => State::Listening,
+        }
     }
 
+    /// Frames from our own ID that weren't a conflict.
     pub fn own_echoes(&self) -> u32 {
-        self.own_echoes
+        self.core.stats().own_id_echoes
     }
 
-    fn uptime_s(&self, now_us: u64) -> u32 {
-        (now_us.saturating_sub(self.started_us) / 1_000_000) as u32
-    }
-
-    fn status(&self, now_us: u64, c: &Condition) -> NodeStatus {
+    /// Sets the health, mode and vendor status the node core reports, from the board's condition
+    /// and the update's state.
+    fn report(&mut self, now_us: u64, c: &Condition) {
         let now_ms = now_us / 1000;
         let (updating, failed) = self
             .updater
             .as_ref()
             .map_or((false, false), |u| (u.in_progress(), u.warning(now_ms)));
-        with_update(self.plain_status(now_us, c), updating, failed)
-    }
-
-    fn plain_status(&self, now_us: u64, c: &Condition) -> NodeStatus {
-        NodeStatus {
-            uptime_sec: self.uptime_s(now_us),
+        let plain = NodeStatus {
+            uptime_sec: 0,
             health: if c.bus_off {
                 Health::Error
             } else if c.degraded {
@@ -164,7 +197,11 @@ impl Node {
             mode: mode::OPERATIONAL,
             sub_mode: 0,
             vendor_specific_status_code: c.peers_online,
-        }
+        };
+        let s = with_update(plain, updating, failed);
+        self.core.set_health(s.health);
+        self.core.set_mode(s.mode);
+        self.core.set_vendor_status(s.vendor_specific_status_code);
     }
 
     /// A frame seen on the bus, from the wire or the air. Answers GetNodeInfo and
@@ -176,73 +213,12 @@ impl Node {
         let Some(frame) = CanFrame::new(f.id(), f.payload()) else {
             return;
         };
-        let now_ms = (now_us / 1000) as u32;
-        let wanted = |h: &Header| {
-            signature_for(
-                h,
-                TransferKind::Request,
-                &[
-                    (GetNodeInfo::ID as u16, GetNodeInfo::SIGNATURE),
-                    (
-                        BeginFirmwareUpdate::ID as u16,
-                        BeginFirmwareUpdate::SIGNATURE,
-                    ),
-                ],
-            )
-            .or_else(|| {
-                signature_for(
-                    h,
-                    TransferKind::Response,
-                    &[
-                        (GetInfo::ID as u16, GetInfo::SIGNATURE),
-                        (Read::ID as u16, Read::SIGNATURE),
-                    ],
-                )
-            })
-            .or_else(|| {
-                signature_for(
-                    h,
-                    TransferKind::Message,
-                    &[(NodeStatus::ID, NodeStatus::SIGNATURE)],
-                )
-            })
-        };
-        let Ok(Some(t)) = self.rx.accept(&frame, now_ms, wanted) else {
-            return;
-        };
-        let (header, transfer_id) = (t.header, t.transfer_id);
-        match header.kind {
-            TransferKind::Message if header.source == self.id => {
-                let Ok(status) = NodeStatus::decode(t.payload) else {
-                    return;
-                };
-                let ours = self.uptime_s(now_us);
-                if self.state == State::Listening || status.uptime_sec.abs_diff(ours) > 1 {
-                    self.state = State::IdConflict;
-                } else {
-                    self.own_echoes = self.own_echoes.wrapping_add(1);
-                }
-            }
-            TransferKind::Message => {
-                if let Some(u) = &mut self.updater {
-                    u.heard_node_status(header.source, now_us / 1000);
-                }
-            }
-            TransferKind::Response => {
-                let Some(u) = &mut self.updater else { return };
-                let id = header.data_type_id;
-                if id == GetInfo::ID as u16 {
-                    if let Ok(r) = <GetInfo as Service>::Response::decode(t.payload) {
-                        u.on_info(header.source, transfer_id, &r, now_us / 1000);
-                    }
-                } else if let Ok(r) = <Read as Service>::Response::decode(t.payload) {
-                    u.on_read(header.source, transfer_id, &r, now_us / 1000);
-                }
-            }
-            TransferKind::Request
-                if self.state == State::Online
-                    && header.data_type_id == BeginFirmwareUpdate::ID as u16 =>
-            {
+        self.report(now_us, c);
+        let mut bus = Out(out);
+        let now_ms = now_us / 1000;
+        match self.core.on_frame(&frame, ms(now_us), &mut bus) {
+            Some(Received::Transfer(t)) => {
+                let (header, transfer_id) = (t.header, t.transfer_id);
                 let Ok(req) = BeginFirmwareUpdateRequest::decode(t.payload) else {
                     return;
                 };
@@ -255,40 +231,61 @@ impl Node {
                 };
                 let mut buf = [0u8; <BeginFirmwareUpdateResponse as Payload>::MAX_SIZE];
                 if let Some(n) = resp.encode(&mut buf) {
-                    emit(
-                        &Header::response_to(&header),
+                    self.core.respond(
+                        &header,
                         transfer_id,
                         BeginFirmwareUpdate::SIGNATURE,
                         &buf[..n],
-                        out,
+                        &mut bus,
                     );
                 }
             }
-            TransferKind::Request if self.state == State::Online => {
-                let info: GetNodeInfoResponse = node_info(
-                    self.status(now_us, c),
-                    &self.identity.descriptor,
-                    self.identity.hardware,
-                    self.identity.unique_id,
-                    NAME,
-                );
-                let mut buf = [0u8; <GetNodeInfoResponse as Payload>::MAX_SIZE];
-                if let Some(n) = info.encode(&mut buf) {
-                    let response = Header::response_to(&header);
-                    emit(
-                        &response,
-                        transfer_id,
-                        GetNodeInfo::SIGNATURE,
-                        &buf[..n],
-                        out,
-                    );
+            Some(Received::Response { handle, transfer }) => {
+                let (Some(u), Some(f)) = (&mut self.updater, self.in_flight) else {
+                    return;
+                };
+                if f.handle != handle {
+                    return;
+                }
+                self.in_flight = None;
+                let source = transfer.header.source;
+                if transfer.header.data_type_id == GetInfo::ID as u16 {
+                    if let Ok(r) = <GetInfo as Service>::Response::decode(transfer.payload) {
+                        u.on_info(source, f.transfer_id, &r, now_ms);
+                    }
+                } else if let Ok(r) = <Read as Service>::Response::decode(transfer.payload) {
+                    u.on_read(source, f.transfer_id, &r, now_ms);
                 }
             }
-            _ => {}
+            None => {}
+        }
+        self.drain_events(now_us);
+    }
+
+    /// Node-table events: a NodeStatus from the update's server tells the confirmer the bus works.
+    fn drain_events(&mut self, now_us: u64) {
+        while let Some(e) = self.core.next_event() {
+            match e {
+                Event::Node {
+                    id,
+                    event: NodeEvent::Status,
+                } => {
+                    if let Some(u) = &mut self.updater {
+                        u.heard_node_status(id, now_us / 1000);
+                    }
+                }
+                Event::CallEnded { handle, .. } => {
+                    if self.in_flight.is_some_and(|f| f.handle == handle) {
+                        self.in_flight = None;
+                    }
+                }
+                Event::Node { .. } => {}
+            }
         }
     }
 
-    /// Publishes NodeStatus and `link`'s LinkStatus when they're due.
+    /// Runs the node core (NodeStatus when due) and publishes `link`'s LinkStatus with each
+    /// NodeStatus.
     pub fn tick(
         &mut self,
         now_us: u64,
@@ -296,34 +293,28 @@ impl Node {
         link: impl FnOnce() -> LinkStatus,
         out: &mut dyn FnMut(Frame),
     ) {
-        if self.state == State::Listening && now_us.saturating_sub(self.started_us) >= LISTEN_US {
-            self.state = State::Online;
-        }
-        if self.state != State::Online || now_us < self.next_status_us {
+        self.last_tick_us = now_us;
+        self.report(now_us, c);
+        let mut bus = Out(out);
+        self.core.tick(ms(now_us), &mut bus);
+        self.drain_events(now_us);
+        if self.state() != State::Online
+            || self
+                .last_link_us
+                .is_some_and(|t| now_us.saturating_sub(t) < STATUS_INTERVAL_US)
+        {
             return;
         }
-        self.next_status_us = now_us + STATUS_INTERVAL_US;
-
+        self.last_link_us = Some(now_us);
         let mut buf = [0u8; <LinkStatus as Payload>::MAX_SIZE];
-        let status = self.status(now_us, c);
-        if let Some(n) = status.encode(&mut buf) {
-            let h = Header::message(priority::LOW, NodeStatus::ID, self.id);
-            emit(
-                &h,
-                self.status_tid.take_next(),
-                NodeStatus::SIGNATURE,
-                &buf[..n],
-                out,
-            );
-        }
         if let Some(n) = link().encode(&mut buf) {
-            let h = Header::message(priority::LOW, LinkStatus::ID, self.id);
-            emit(
-                &h,
-                self.link_tid.take_next(),
+            self.core.broadcast(
+                LinkStatus::ID,
                 LinkStatus::SIGNATURE,
+                &mut self.link_tid,
+                priority::LOW,
                 &buf[..n],
-                out,
+                &mut bus,
             );
         }
     }
@@ -338,17 +329,63 @@ impl Node {
         tx_failed: u32,
         out: &mut dyn FnMut(Frame),
     ) -> Option<FlashOp> {
-        let online = self.state == State::Online;
+        let online = self.state() == State::Online;
         let bus = Bus {
             online: online && !bus_off,
             tx_failed,
         };
-        let id = self.id;
-        self.updater.as_mut()?.poll(now_us / 1000, bus, &mut |r| {
-            if online {
-                send_request(id, r, out);
-            }
-        })
+        let mut request = None;
+        let op = self
+            .updater
+            .as_mut()?
+            .poll(now_us / 1000, bus, &mut |r| request = Some(r));
+        if let Some(r) = request.filter(|_| online) {
+            self.send_request(r, &mut Out(out));
+        }
+        op
+    }
+
+    /// Sends one of the update's requests as a call of one try: the [`Updater`] times out and
+    /// retries on its own, and takes the response under the transfer ID it chose.
+    fn send_request(&mut self, r: Request, bus: &mut Out<'_>) {
+        if let Some(f) = self.in_flight.take() {
+            self.core.cancel(f.handle);
+            self.drain_events(self.last_tick_us);
+        }
+        let mut buf = [0u8; RX_CAPACITY];
+        let (spec, transfer_id, n) = match r {
+            Request::GetInfo {
+                server,
+                transfer_id,
+                request,
+            } => (
+                CallSpec::to::<GetInfo>(server),
+                transfer_id,
+                request.encode(&mut buf),
+            ),
+            Request::Read {
+                server,
+                transfer_id,
+                request,
+            } => (
+                CallSpec::to::<Read>(server),
+                transfer_id,
+                request.encode(&mut buf),
+            ),
+        };
+        let Some(n) = n else { return };
+        let spec = CallSpec {
+            priority: priority::LOW,
+            tries: 1,
+            timeout_ms: pundercan::update::transfer::TIMEOUT_MS as u32,
+            ..spec
+        };
+        if let Some(handle) = self.core.call(&spec, &buf[..n], bus) {
+            self.in_flight = Some(InFlight {
+                handle,
+                transfer_id,
+            });
+        }
     }
 
     /// The flash op from [`Node::poll_update`] finished.
@@ -360,64 +397,27 @@ impl Node {
 
     /// When [`Node::tick`] next has something to do.
     pub fn next_deadline(&self) -> u64 {
-        match self.state {
+        match self.state() {
+            // Listening, it sends nothing and keeps no table yet.
             State::Listening => self.started_us + LISTEN_US,
-            State::Online => self.next_status_us,
+            State::Online => self.last_tick_us + TICK_US,
             State::IdConflict => u64::MAX,
         }
     }
 }
 
-fn send_request(id: u8, r: Request, out: &mut dyn FnMut(Frame)) {
-    let mut buf = [0u8; RX_CAPACITY];
-    let (server, transfer_id, service, signature, n) = match r {
-        Request::GetInfo {
-            server,
-            transfer_id,
-            request,
-        } => (
-            server,
-            transfer_id,
-            GetInfo::ID,
-            GetInfo::SIGNATURE,
-            request.encode(&mut buf),
-        ),
-        Request::Read {
-            server,
-            transfer_id,
-            request,
-        } => (
-            server,
-            transfer_id,
-            Read::ID,
-            Read::SIGNATURE,
-            request.encode(&mut buf),
-        ),
-    };
-    if let Some(n) = n {
-        let h = Header::request(priority::LOW, service, id, server);
-        emit(&h, transfer_id, signature, &buf[..n], out);
-    }
-}
-
-fn emit(
-    header: &Header,
-    transfer_id: u8,
-    signature: u64,
-    payload: &[u8],
-    out: &mut dyn FnMut(Frame),
-) {
-    for f in frames(header, transfer_id, signature, payload) {
-        if let Some(frame) = Frame::data(f.id, true, f.data()) {
-            out(frame);
-        }
-    }
+fn ms(us: u64) -> u32 {
+    (us / 1000) as u32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pundercan::dronecan::frame::{Header, TransferKind};
     use pundercan::dronecan::rx::Reassembler as Rx;
+    use pundercan::dronecan::signature_for;
+    use pundercan::dronecan::tx::frames;
+    use pundercan::dronecan::types::protocol::GetNodeInfo;
     use pundercan::dronecan::types::protocol::GetNodeInfoRequest;
     use pundercan::dronecan::types::punderworks::wireless::{Peer, Peers};
 
@@ -532,7 +532,8 @@ mod tests {
             (1, Health::Ok, mode::OPERATIONAL)
         );
         assert_eq!(LinkStatus::decode(&got[1].1).unwrap(), link());
-        assert_eq!(n.next_deadline(), LISTEN_US + STATUS_INTERVAL_US);
+        // Online, the core is ticked often, for its node table and call timeouts.
+        assert_eq!(n.next_deadline(), LISTEN_US + TICK_US);
     }
 
     #[test]
@@ -761,6 +762,86 @@ mod tests {
                 .map(|f| Frame::data(f.id, true, f.data()).unwrap())
                 .collect()
         }
+    }
+
+    /// The data type of each request in `frames`, once per transfer (its first frame has the
+    /// tail byte's start bit).
+    fn requests(frames: &[Frame]) -> Vec<u16> {
+        frames
+            .iter()
+            .filter(|f| f.payload().last().is_some_and(|tail| tail & 0x80 != 0))
+            .map(|f| Header::from_can_id(f.id()))
+            .filter(|h| h.kind == TransferKind::Request)
+            .map(|h| h.data_type_id)
+            .collect()
+    }
+
+    #[test]
+    fn an_unanswered_update_request_is_sent_again() {
+        let mut n = updating_node();
+        begin(&mut n, 2_000_000).unwrap();
+        let first = collect(|o| {
+            n.poll_update(2_001_000, false, 0, o);
+        });
+        assert_eq!(requests(&first), [GetInfo::ID as u16]);
+        // No answer. Past the updater's timeout it asks again; the first call is cancelled or
+        // has timed out in the core, whichever comes first.
+        let mut now = 2_001_000;
+        let mut again = Vec::new();
+        while again.is_empty() && now < 4_000_000 {
+            now += 20_000;
+            n.tick(now, &Condition::default(), link, &mut |_| {});
+            n.poll_update(now, false, 0, &mut |f| again.push(f));
+        }
+        assert_eq!(requests(&again), [GetInfo::ID as u16]);
+        // The server answers the retry, and the update moves on to reading.
+        let mut server = Server {
+            rx: Rx::new(AMIDALA),
+            image: vec![0; 300],
+        };
+        for f in &again {
+            for r in server.answer(f) {
+                n.on_frame(&r, now, &Condition::default(), &mut |_| {});
+            }
+        }
+        let mut next = Vec::new();
+        for _ in 0..4 {
+            now += 1000;
+            n.poll_update(now, false, 0, &mut |f| next.push(f));
+            if !next.is_empty() {
+                break;
+            }
+            n.flash_done(true, now); // the erase before the first read
+        }
+        assert_eq!(requests(&next), [Read::ID as u16]);
+    }
+
+    #[test]
+    fn asks_the_nodes_it_hears_who_they_are() {
+        // The node core keeps a table of the bus: a node it hears is asked GetNodeInfo, after
+        // a delay that depends on our ID, so boards don't all ask at once.
+        let mut n = online_node();
+        let t = LISTEN_US + 10_000;
+        n.on_frame(
+            &node_status_from(AMIDALA, 30),
+            t,
+            &Condition::default(),
+            &mut |_| {},
+        );
+        let mut sent = Vec::new();
+        let mut now = t;
+        while now < t + 3_000_000 && requests(&sent).is_empty() {
+            now += TICK_US;
+            n.tick(now, &Condition::default(), link, &mut |f| sent.push(f));
+        }
+        assert_eq!(requests(&sent), [GetNodeInfo::ID as u16]);
+        let h = Header::from_can_id(
+            sent.iter()
+                .find(|f| Header::from_can_id(f.id()).kind == TransferKind::Request)
+                .unwrap()
+                .id(),
+        );
+        assert_eq!((h.source, h.destination), (ME, AMIDALA));
     }
 
     #[test]
