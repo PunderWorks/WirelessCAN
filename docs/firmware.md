@@ -33,9 +33,10 @@ Decided with Jessica on 2026-12-21 unless marked otherwise.
 | One gateway per wired segment | A *segment* is one piece of wire: body, dome plate, dome. Each has exactly one air node. Two gateways on one wire is a fault the firmware detects ([Loop detection](#loop-detection)). |
 | Single hop, no relaying | Every air node hears every other directly. |
 | No filtering | Every frame goes to every node, so Amidala can log everything. |
-| One isolated network per droid | Set up once over the USB console or web installer: a network ID and the list of peer MACs. No encryption. |
+| One isolated network per droid | Set up once over the USB console or web installer: a network ID and a 128-bit key, the same on every member. Members find each other; there are no MAC lists. Every packet is authenticated with the key (wire protocol v2, decided 2026-12-21), so nobody nearby can inject or replay frames. Frames aren't encrypted: they are droid commands, not secrets. |
 | Static node IDs, block 40–49 | Set per board in config. The block is clear of Amidala (10), DPS (60–62) and the bridge block (70–99), and goes into PunderCAN's `punder_can/node_ids.h` so every board checks the same numbers. |
-| Replaces the WCB link, coexists with it | Own packet format on the same channel. WCB packets are ignored, and WCB ignores ours. |
+| Replaces the WCB link | A device on CAN doesn't run WCB (decided 2026-12-21), so the client library owns the ESP-NOW callbacks. WCB packets on the channel are still ignored, and WCB ignores ours. |
+| Amidala is the body gateway | Decided 2026-12-21: no WirelessCAN board in the body. Amidala bridges its body bus to the air with the client library's gateway mode, which must keep forwarding while Amidala's loop is busy ([Client library](#client-library-c)). |
 | Separate client library | A C++ PunderCAN `CanBus` adapter over ESP-NOW, plus a monitor mode. Amidala adopts it behind an enable option. Any ESP32 without CAN ports can then be a node. |
 | Classic CAN 2.0, 1 Mbit/s, 80 % sample point | PunderCAN's bit timing. 29-bit frames are the norm; 11-bit and RTR frames are forwarded too. |
 
@@ -47,8 +48,8 @@ Decided with Jessica on 2026-12-21 unless marked otherwise.
 | **Air node** | An ESP32 running the client library in node mode | No | Yes |
 | **Monitor** | The client library in monitor mode (Amidala's logger) | Optional | Receive only |
 
-Every role is a *peer*: a MAC in the network's peer list. A gateway is an air node that also has a
-wire.
+Every role is a *peer*: a member of the network, holding its network ID and key. Peers find each
+other on the air ([Discovery](#discovery)). A gateway is an air node that also has a wire.
 
 ## Forwarding rules
 
@@ -94,29 +95,54 @@ is never an echo.
 
 This is the contract between the Rust gateway firmware and the C++ client library. Both test
 suites check the same golden vectors (`protocol/vectors/packets.json`, written by
-`make_packets.py`, an encoder of this spec independent of both codes), so any
-layout drift fails CI on one side. All multi-byte fields are little-endian.
+`make_packets.py`, an encoder of this spec independent of both codes), so any layout drift fails
+CI on one side. All multi-byte fields are little-endian.
+
+This is version 2. Version 1, which accepted packets by sender MAC from a configured peer list,
+never shipped and isn't supported.
 
 Payloads stay within ESP-NOW v1's 250 bytes, so every ESP-IDF version and every peer can receive
 them. ESP-NOW v2's 1470 bytes may come in a later version, negotiated in `HELLO`.
 
-### Header (16 bytes, every packet)
+### Authentication
+
+Every packet ends with an 8-byte tag: SipHash-2-4, keyed with the network's 128-bit key, over a
+4-byte *binding* followed by the packet up to the tag. The tag is the 64-bit result,
+little-endian.
+
+- **The binding** is the receiver's `boot_id` for packets sent to one peer (`HELLO`, `FRAMES`),
+  and 0 for the broadcast `ANNOUNCE`. A packet sent to a peer verifies only at that peer, and only
+  until it restarts. A recording can't be replayed into a later boot, and within one boot the
+  sequence rules below reject repeats.
+- **Order of checks:** magic, length, version, network ID, the kind's fixed length, then the tag.
+  Nothing about the sender (peer table, sequence state, online time) changes until the tag
+  verifies. A packet that fails is counted as rejected and dropped.
+- **Why SipHash-2-4:** a keyed MAC designed for short messages, with a 128-bit key and a 64-bit
+  tag (a forgery succeeds with odds of 2⁻⁶⁴ per try). It is a few dozen lines in Rust, C++ and
+  Python with published test vectors, needs no hardware, and costs tens of microseconds per
+  full packet on the C3. That matters because `FRAMES` are tagged once per receiver.
+- **The key** is random, made at setup (`set key new`, or by the web installer), and copied to
+  every member of the droid's network. Anyone holding it is a member. Changing it means setting
+  the new one everywhere.
+
+### Header (20 bytes, every packet)
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
 | 0 | magic | `u8[2]` | `0xA5 0x43`. Not printable ASCII, so it never starts a WCB packet (whose first field is the network password, a C string). |
-| 2 | version | `u8` | 1 |
-| 3 | type | `u8` | 0 `FRAMES`, 1 `HELLO` |
-| 4 | network_id | `u32` | Chosen at setup. A packet with another ID is dropped before anything else. |
-| 8 | boot_id | `u16` | Random at each boot. A change resets the receiver's sequence tracking for that sender. |
-| 10 | seq | `u16` | +1 per packet sent by this sender (all types), wraps. Receivers count gaps (lost) and drop repeats (duplicate). |
-| 12 | time_us | `u32` | Sender's clock when the first frame in the packet was received (FRAMES), or when sent (HELLO). Lets a monitor line up frames and measure latency; never used to decide anything. |
+| 2 | version | `u8` | 2 |
+| 3 | kind | `u8` | 0 `FRAMES`, 1 `HELLO`, 2 `ANNOUNCE` |
+| 4 | network_id | `u32` | Chosen at setup. A packet with another ID is dropped before its tag is checked: it is another droid's, or noise. |
+| 8 | boot_id | `u32` | Random and nonzero at each boot. Peers bind the packets they send this sender to it. |
+| 12 | seq | `u32` | +1 per packet this sender sends, of any kind; starts at 0 at boot. 32 bits don't wrap in practice (years at full load), so sequence tracking never resets within a boot. |
+| 16 | time_us | `u32` | The sender's clock when the first frame in the packet was received (`FRAMES`), or when sent. Lets a monitor line up frames and measure latency; never used to decide anything. |
+
+Then the kind's body, then the 8-byte tag.
 
 ### `FRAMES`
 
-The header, then 1 to 18 frame records back to back, filling the rest of the payload. The receiver
-reads records until the payload ends; a record that runs past the end makes the whole packet
-invalid (counted, dropped).
+The header, then 1 to 17 frame records back to back, then the tag. The receiver reads records up
+to the tag; a record that runs past it makes the whole packet invalid (counted, dropped).
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
@@ -124,38 +150,73 @@ invalid (counted, dropped).
 | 4 | dlc | `u8` | Bits 0–3: data length 0–8. Bits 4–7: 0, reserved. |
 | 5 | data | `u8[dlc]` | No data bytes for RTR. |
 
-A full record is 13 bytes, so 18 fit after the header (16 + 18 × 13 = 250).
+A full record is 13 bytes, so 17 fit (20 + 17 × 13 + 8 = 249).
 
 ### `HELLO`
 
-Broadcast once a second by every peer, and once at boot. It tells the other peers who is online,
-which they need for unicast delivery and link stats. A peer that hears a new peer, or one that
-restarted (a new `boot_id`), answers at once with its own HELLO rather than at its next second,
-so the link is up within a few milliseconds of a boot. A receiver ignores bytes after
-`max_payload`, so a later minor revision can extend HELLO.
+Sent to each known peer once a second, bound to that peer's `boot_id`. A verified `HELLO` makes
+its sender *online* for 3 s, which is what unicast delivery and link stats go by. A receiver
+ignores bytes between `max_payload` and the tag, so a later minor revision can extend it.
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
-| 16 | role | `u8` | 0 gateway, 1 air node, 2 monitor (the same values as LinkStatus's `ROLE_*`) |
-| 17 | node_id | `u8` | The sender's DroneCAN node ID, 0 for a monitor without one |
-| 18 | uptime_s | `u32` | |
-| 22 | sw_version | `u8[2]` | Major, minor |
-| 24 | max_payload | `u16` | 250 for now (ESP-NOW v1) |
+| 20 | role | `u8` | 0 gateway, 1 air node, 2 monitor (the same values as LinkStatus's `ROLE_*`) |
+| 21 | node_id | `u8` | The sender's DroneCAN node ID, 0 for a monitor without one |
+| 22 | uptime_s | `u32` | |
+| 26 | sw_version | `u8[2]` | Major, minor |
+| 28 | max_payload | `u16` | 250 for now (ESP-NOW v1) |
+
+38 bytes with the tag.
+
+### `ANNOUNCE`
+
+Broadcast once a second and once at boot, bound to 0. It says "a member is at this MAC, with this
+`boot_id`", which is all another peer needs to send it a `HELLO`. A receiver ignores bytes between
+`node_id` and the tag.
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| 20 | role | `u8` | As in `HELLO` |
+| 21 | node_id | `u8` | As in `HELLO` |
+
+30 bytes with the tag.
+
+### Discovery
+
+- A verified `ANNOUNCE` from a MAC not in the peer table adds it, if there's room. A verified
+  `ANNOUNCE` from a known peer updates the `boot_id` its packets are bound to; the latest one wins.
+- On a new peer, or a known peer announcing a new `boot_id`, a peer answers at once with a `HELLO`
+  rather than at its next second. The other side, which then has a `HELLO` from a new member,
+  answers the same way, so the link is up within a few milliseconds of a boot.
+- **Sequence rules.** Per peer, the receiver keeps the sender's current `boot_id` and its last
+  accepted `seq`. A packet from the current boot must be ahead of the last (repeats and older
+  packets are duplicates, gaps are counted as lost). A `HELLO` or `FRAMES` with a new `boot_id`
+  starts tracking that boot, and the previous one is *retired*. A packet from a retired boot (the
+  last 4 per peer are kept) is rejected, which stops a recording made earlier in this receiver's
+  boot from being replayed after the sender restarts.
+- **The table** holds 6 peers (LinkStatus's cap). When it is full, a new member replaces the peer
+  that has been offline longest, if that is more than 30 s; otherwise it is ignored and counted
+  (`peers_full`). The firmware registers each peer's MAC with ESP-NOW for unicast and removes it
+  when replaced.
+- A replayed `ANNOUNCE` can at most point a peer at a stale `boot_id` until the genuine sender's
+  next `ANNOUNCE`, a second later, or take a free table slot. It can't make a peer online or get a
+  frame accepted.
 
 ### Delivery
 
-- **FRAMES go unicast to every online peer** (heard a `HELLO` in the last 3 s), so the radio's own
+- **FRAMES go unicast to every online peer**, each tagged for that peer, so the radio's own
   acknowledge-and-retry applies. DroneCAN drops a whole multi-frame transfer if one frame is lost,
   and firmware updates through the air would suffer most from broadcast's lack of retries. With 2–4
   peers, sending once per peer costs little.
-- **Monitors are peers too**: they get every packet, so a monitor sees the bus as each gateway saw
-  it, with per-sender loss and duplicate counts.
+- **Monitors are peers too**: they announce and send `HELLO`, so they get every packet, and a
+  monitor sees the bus as each gateway saw it, with per-sender loss and duplicate counts. A
+  monitor sends no `FRAMES`.
 - **Batching.** A gateway sends a FRAMES packet when the next frame won't fit, when the oldest
   queued frame is 1 ms old (configurable), or at once for a frame of DroneCAN priority 8 or more
   urgent (safety and events). The priority is CAN ID bits 24–28.
 - **Air rate.** ESP-NOW's default rate is 1 Mbit/s 802.11b, where a 250-byte packet takes about
   2 ms of airtime. The firmware sets a faster rate per peer (to be chosen on the bench, see
-  [Bench](#bench-checklist)). A full 1 Mbit/s CAN bus is about 7,000 frames/s, which is about 390
+  [Bench](#bench-checklist)). A full 1 Mbit/s CAN bus is about 7,000 frames/s, which is about 410
   full packets/s per peer; typical droid traffic is far lower. A firmware update read through the
   air is 38 frames per 256 bytes, with one read in flight, so it paces itself.
 - **Overflow.** When the wire transmit queue is full, the frame with the highest CAN ID (least
@@ -169,19 +230,18 @@ over WebSerial). Changes are staged: `save` writes them to flash and `reboot` ap
 | Setting | Default | Notes |
 |---|---|---|
 | `network_id` | none (the board doesn't use the air until set) | `u32`, hex. `set network_id new` picks a random one on the first board; copy it to the others. The web installer generates one per droid. |
-| `peers` | empty | Up to 6 MACs (the LinkStatus cap). A packet from any other MAC is dropped. Not broadcast, multicast, zero or the board's own. |
+| `key` | none (the board doesn't use the air until set) | 128 bits, 32 hex digits. `set key new` makes a random one on the first board; copy it to the others with `set key <hex>`. `show` says only whether it is set; `key` prints it. The web installer generates one per droid with the network ID. |
 | `channel` | 1 | 1–13. Must match every peer. Amidala's soft AP sets its channel (`wifichannel`, default 1, which WCB boards also use). |
 | `node_id` | none (the node stays off the bus until set) | 40–49 (PunderCAN `node_ids`); the console refuses anything else |
 | `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks. PunderCAN's TWAI timing, 80 % sample point. |
 | `batch_us` | 1000 | 100–20000 |
 | `phy_rate` | `1m` (ESP-NOW's own default) | `1m 2m 5.5m 11m` (802.11b) or `6m 12m 24m 54m` (802.11g), set per peer. The default changes once the bench picks one. |
 
-The board is on the air only with a network ID and at least one peer. Until then it bridges
-nothing, and the console and the log say so.
+The board is on the air only with a network ID and a key. Until then it bridges nothing, and the
+console and the log say so.
 
 **Console.** Line-based text on the USB-C port, shared with the log: `help`, `show`, `mac`,
-`set <key> <value>`, `peer add <mac>`, `peer rm <mac>`, `peer clear`, `defaults`, `save`, `reboot`,
-`stats`. Line editing, parsing, validation and the `stats` report live in `wcan_core::console` and
+`set <setting> <value>`, `key`, `defaults`, `save`, `reboot`, `stats`. Line editing, parsing, validation and the `stats` report live in `wcan_core::console` and
 are unit-tested; the firmware only moves bytes.
 
 **Flash record.** 64 bytes, in two slots: the first two 4 KiB sectors of the `nvs` data partition
@@ -192,17 +252,18 @@ the previous settings. A blank, damaged or out-of-range record is ignored.
 | Offset | Field | Notes |
 |---|---|---|
 | 0 | magic | `"WCFG"` |
-| 4 | layout | 1 |
-| 5 | flags | bit 0: `network_id` set; bit 1: `node_id` set |
+| 4 | layout | 2 (layout 1, with a peer list, never shipped and reads as no record) |
+| 5 | flags | bit 0: `network_id` set; bit 1: `node_id` set; bit 2: `key` set |
 | 6 | channel | |
 | 7 | node_id | |
 | 8 | network_id | `u32` |
 | 12 | seq | `u32`, wrapping; the newer slot is the one less than half the range ahead |
 | 16 | bitrate | 0 = 1 Mbit/s, 1 = 500 kbit/s |
 | 17 | phy_rate | index in the list above |
-| 18 | peer count | 0–6 |
+| 18 | reserved | 0 |
 | 20 | batch_us | `u32` |
-| 24 | peers | 6 × 6 bytes |
+| 24 | key | 16 bytes |
+| 40 | reserved | 0 |
 | 60 | CRC-32 | PunderCAN's `crc32` over bytes 0–59 |
 
 The board has no LEDs or buttons, so its state is visible in three places: the USB console
@@ -368,45 +429,47 @@ PunderCAN. Specified here because it shares the wire protocol.
 
   Per link: packets received, lost (sequence gaps), duplicates, packets rejected (bad magic,
   version, network ID or length) and WCB packets ignored.
-- Reports the Wi-Fi MAC actually in use at runtime, for the peer lists. On Amidala that is
-  WCBClient's MAC while WCB Client is on (WCBClient sets it from the WCB device ID) and the factory
-  eFuse MAC otherwise.
-- Coexists with a WCB stack (Amidala uses WCBClient 1.9.6) on the same radio and channel during
-  the switch from WCB. Amidala runs `WIFI_AP_STA` with its own soft AP and never joins a router,
-  so ESP-NOW rides the AP's channel.
+- Reports the Wi-Fi MAC in use, for display. With discovery, nothing is configured by MAC.
+- A device on CAN doesn't run WCB, so the library registers the ESP-NOW receive and send
+  callbacks itself. Amidala runs `WIFI_AP_STA` with its own soft AP and never joins a router, so
+  ESP-NOW rides the AP's channel.
+- **Gateway mode on Amidala must not depend on its loop.** Amidala is the body gateway, and its
+  loop can block for seconds (a Wi-Fi firmware upload, for one). A stalled gateway stops all
+  traffic between the body and the dome, safety stops included. So forwarding runs in its own
+  FreeRTOS task: TWAI receive, the air queue and batching, the wire queue, discovery and
+  `HELLO`s. It shares nothing with the loop but lock-free rings (the monitor ring, and frames
+  from Amidala's own node). Amidala's own node's frames go to the air through the gateway too,
+  since TWAI doesn't hear its own frames ([Forwarding rules](#forwarding-rules), rule 4).
 - Amidala builds it only for the ESP32-S3 V2 and later (`AMIDALA_HAS_CAN`).
 
 ### Amidala's answers (2026-12-21)
 
-- **Monitor first.** Amidala ships monitor mode, and the library supports `EspNowBus` too. Gateway
-  mode stays possible in the library but is off by default: a body WirelessCAN board is the better
-  gateway, since its radio isn't shared with Amidala's soft AP and WCB, and it never stalls.
-  Amidala's loop can block for seconds during a Wi-Fi firmware upload, and a stalled gateway
-  breaks traffic between the dome and the body. Whether Amidala ever enables gateway mode is
-  Jessica's call.
+- **Gateway, monitor and node.** Amidala suggested monitor only, with a body WirelessCAN board as
+  the gateway. Jessica decided Amidala is the body gateway, so gateway mode is needed from the
+  start, in its own task (above). The monitor ring and `EspNowBus` are in the library too.
 - **Updates need nothing new on Amidala.** Its Network page stages any image carrying a PunderCAN
   app descriptor, and offers Update for nodes whose name and hardware match. It already names
   `com.punderworks.wirelesscan` "WirelessCAN". Amidala doesn't check the chip; the board's updatee
   does. Releases should publish the app image alone, like DroidCANBridge's `-app.bin`.
 - **API** (non-blocking, no heap after `begin`):
-  - `begin(const Config&)`, after `WiFi.softAP()` and `WCBClient.begin()`. The config holds
-    enable, network ID, channel, peers, mode (monitor, node or gateway), and caller-provided ring
-    storage (Amidala puts it in PSRAM).
+  - `begin(const Config&)`, after `WiFi.softAP()`. The config holds enable, network ID, key,
+    channel, mode (monitor, node or gateway), and caller-provided ring storage (Amidala puts it in
+    PSRAM).
   - `poll(nowMs)` from the loop: bounded work, safe at any rate, including after a stall of
     seconds.
   - `readMonitor(Entry*, max)` drains the ring. On overflow it drops the oldest and counts it, and
     it never blocks the Wi-Fi task. The ring is single-producer, single-consumer, with no locks in
     the callback.
   - Per-link stats, `macInUse()`, and `EspNowBus` for node mode.
-  - Live setters (enable, network ID, peers), because Amidala applies settings without a reboot.
+  - Live setters (enable, network ID, key), because Amidala applies settings without a reboot.
   - The logic half has no Arduino or ESP-IDF headers, so Amidala can test against it natively.
-- **Settings live in Amidala** (`config.txt`: enable, mode, network ID, peers, and a key if one is
-  added), set from its Network page and console. The library persists nothing.
-- **MAC.** The library reports the MAC in use. Amidala shows it and warns if it has changed since
-  the network was set up. A second library must never set the MAC: WCBClient already sets it from
-  the WCB device ID.
+- **Settings live in Amidala** (`config.txt`: enable, mode, network ID, key), set from its Network
+  page and console. The key is write-only there and left out of config backups. The library
+  persists nothing.
+- **MAC.** The library reports the MAC in use, and never sets it. With discovery, a MAC change
+  needs no reconfiguration anywhere.
 
-### Blocker: one ESP-NOW receive callback
+### One ESP-NOW receive callback
 
 ESP-NOW takes one receive callback per device, and whoever registers last silently gets every
 packet. WCBClient 1.9.6 registers its own in `begin()` (`WCB_Client.cpp:168`) as a private static,
@@ -421,6 +484,9 @@ and it registers a send callback too. So coexisting with WCB needs one of:
   filtering ESP-NOW action frames for our magic, and leave the ESP-NOW callbacks to WCBClient.
   It's heavier and can't send, but it doesn't touch WCBClient.
 
+**Decided (Jessica, 2026-12-21): none of these.** A device on CAN doesn't run WCB, so the client
+library registers the ESP-NOW callbacks itself.
+
 ## PRs
 
 1. This document, and AGENTS.md updated for Rust.
@@ -431,17 +497,14 @@ and it registers a send callback too. So coexisting with WCB needs one of:
 5. Adapters: TWAI, ESP-NOW, config storage and console. End-to-end bridging works here.
 6. DroneCAN node and LinkStatus (after the PunderCAN DSDL PR).
 7. Firmware update over CAN.
-8. Client library, then Amidala's enable option (Amidala session).
+8. Client library (WirelessCANClient), then Amidala's enable option and gateway (Amidala session).
+9. Wire protocol v2: the key, authentication and discovery, in the firmware and golden vectors;
+   the client library follows.
 
 ## Open
 
-- The ESP-NOW callback blocker above: (a), (b) or (c), and asking WCBClient's maintainer for (a).
-- **A monitor must be a peer.** Boards send FRAMES as unicasts to their configured peers, so a
-  monitor that isn't in their peer lists hears only HELLOs, unless it sniffs promiscuously
-  (option (c)). Amidala suggested gating traffic by network ID, plus a key or MAC tag in the
-  packet, rather than by sender MAC. Then a WCB device-ID change wouldn't break the network. That
-  is a wire protocol change (version 2, new golden vectors), and needs Jessica's decision. Until
-  then, Amidala's MAC goes in every board's peer list, and Amidala warns when its MAC changes.
+- The bench must check that tagging every unicast costs the C3 little at full load (SipHash per
+  receiver), and how quickly peers find each other after a power-up.
 
 ### Bench checklist
 
