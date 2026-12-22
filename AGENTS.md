@@ -28,6 +28,8 @@ changing the hardware, and add to it rather than re-deciding something already s
   README says.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL
   exported from it).
+- `CHANGELOG.md` — every firmware release's notes, newest first; `scripts/changelog.py` reads it
+  (see [Releases](#releases)).
 - `scripts/pcb/` — KiCad Python helpers (`place_v1.py` made the starting layout; don't rerun it
   once routing has started).
 - `ci/` — the Cargo-locked Stackup CLI (`ci/stackup/`), the PCB sync check and the KiCad
@@ -82,6 +84,36 @@ with the C++ client library: change it only with a version bump and updated gold
   opening or merging a PR.
 - The C3 is `riscv32imc`, with no atomic instructions: use `portable-atomic` or critical-section
   mutexes.
+
+## Releases
+
+**Every firmware release has an entry in `CHANGELOG.md`, and that entry is its release notes**:
+the GitHub release page shows it. Lead with what matters most: anything a builder must do before
+updating, then new features, then fixes. This is Amidala's and DroidPowerSense's changelog setup
+(`scripts/changelog.py` is the same script, pointed at this repo).
+
+CI's `changelog` job runs on every PR and fails if `version` in `src/firmware/Cargo.toml` has no
+dated entry (`python3 scripts/changelog.py check`). So a version bump brings its entry in the same
+PR. Every entry is a release: there's no `## Unreleased` section (the check refuses one), so the
+changelog only ever lists what shipped. Whoever bumps the version writes the entry from the PRs
+since the last release (`git log --oneline vX.Y.Z..HEAD`).
+
+To cut a release:
+1. Open a PR that bumps `version` in `src/firmware/Cargo.toml` (and `src/core/Cargo.toml`, to
+   match) and adds the entry, newest first, in the form
+   `## [X.Y.Z](https://github.com/PunderWorks/WirelessCAN/releases/tag/vX.Y.Z) - YYYY-MM-DD`.
+   Use `###` headings inside it (Before you update, Added, Changed, Fixed, ...), and give PR
+   numbers.
+2. Once it lands, publish the release from that commit, with the notes taken from the changelog:
+   ```
+   gh release create vX.Y.Z --target main --title vX.Y.Z --notes-file <(python3 scripts/changelog.py notes X.Y.Z --release)
+   ```
+   `--release` adds the "Installing" section. Publishing starts `release.yml`, which builds the
+   firmware from the tag and attaches `wirelesscan-X.Y.Z-app.bin`, the image Amidala sends over
+   CAN. It fails, attaching nothing, if the tag doesn't match the version or has no changelog
+   entry (`scripts/changelog.py tag`). Run it by hand with the tag to rebuild a release's image.
+3. Fix a typo in a published release's notes in `CHANGELOG.md` too, or the next look at the file
+   disagrees with the release page.
 
 ## Git workflow
 

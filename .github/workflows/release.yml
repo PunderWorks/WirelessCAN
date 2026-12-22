@@ -1,0 +1,74 @@
+# Attaches the firmware's app image to a GitHub release once it's published:
+# wirelesscan-<version>-app.bin, what Amidala sends for an update over CAN
+# (docs/firmware.md: releases publish the app image alone). A first install
+# is `cargo flash` from the tag, which writes the bootloader and partition
+# table from bootloader/ too.
+#
+# The image is built from the release's own tag. The build fails, and nothing
+# is attached, if the tag isn't v<version> of src/firmware/Cargo.toml or
+# CHANGELOG.md has no entry for that version (scripts/changelog.py tag).
+# Run it by hand with a tag to rebuild and re-attach a release's image.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write  # attach the image to the release
+
+env:
+  ESPFLASH_VERSION: v4.7.0
+
+jobs:
+  image:
+    name: Build and attach the app image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check the tag names the firmware version, with a changelog entry
+        run: python3 scripts/changelog.py tag "$TAG"
+
+      # The toolchain and target come from the tag's rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install espflash
+        run: |
+          gh release download "$ESPFLASH_VERSION" --repo esp-rs/espflash \
+            --pattern 'espflash-x86_64-unknown-linux-musl.zip' --dir "$RUNNER_TEMP"
+          unzip -o "$RUNNER_TEMP/espflash-x86_64-unknown-linux-musl.zip" -d "$RUNNER_TEMP/espflash"
+          echo "$RUNNER_TEMP/espflash" >> "$GITHUB_PATH"
+
+      - name: Build the firmware
+        run: cargo build --locked -p wcan-firmware --release --target riscv32imc-unknown-none-elf
+
+      # From the repo root, so espflash reads espflash.toml's partition table and
+      # checks the image fits an OTA slot. Staged outside the checkout, so the
+      # upload can only pick up this file.
+      - name: Save the app image
+        run: |
+          version=$(python3 -c "import sys; sys.path.insert(0, 'scripts'); import changelog; print(changelog.firmware_version())")
+          name=$(python3 -c "import sys; sys.path.insert(0, 'scripts'); import changelog; print(changelog.image_name('$version'))")
+          mkdir -p "$RUNNER_TEMP/release-images"
+          espflash save-image --chip esp32c3 \
+            target/riscv32imc-unknown-none-elf/release/wcan-firmware \
+            "$RUNNER_TEMP/release-images/$name"
+          ls -l "$RUNNER_TEMP/release-images"
+
+      - name: Attach it to the release
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/release-images/* --repo "$GITHUB_REPOSITORY" --clobber
