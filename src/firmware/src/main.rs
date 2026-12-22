@@ -27,7 +27,7 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::flash::{Config as FlashConfig, Flash};
-use esp_hal::rng::Rng;
+use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::twai::{TwaiConfiguration, TwaiMode};
 use esp_hal::usb::usb_serial_jtag::{Config as UsbConfig, UsbSerialJtag};
@@ -69,6 +69,9 @@ async fn main(spawner: Spawner) -> ! {
     let p = esp_hal::init(esp_hal::Config::default());
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
+    // True random numbers (the boot ID, `set key new`) need an entropy source: the ADC until the
+    // radio starts, which is one itself.
+    let trng = TrngSource::new(p.RNG, p.ADC1);
 
     let (major, minor, patch) = VERSION;
     let mac: [u8; 6] = esp_hal::efuse::base_mac_address()
@@ -154,20 +157,13 @@ async fn main(spawner: Spawner) -> ! {
     let network_id = settings.network_id.filter(|_| settings.air_ready());
     let config = gateway::Config {
         network_id: network_id.unwrap_or(0),
-        boot_id: Rng::new().random() as u16,
+        key: settings.key.unwrap_or_default(),
+        boot_id: boot_id(),
         node_id: settings.node_id.unwrap_or(0),
         sw_version: (major, minor),
         batch_us: settings.batch_us,
     };
-    let peers = if network_id.is_some() {
-        settings.peers()
-    } else {
-        &[]
-    };
-    let gateway = Gateway::new(config, peers, now).unwrap_or_else(|e| {
-        error!("peer list: {e:?}");
-        Gateway::new(config, &[], now).expect("no peers is a valid list")
-    });
+    let gateway = Gateway::new(config, now);
     let node = settings.node_id.map(|id| {
         let mut unique_id = [0u8; 16];
         unique_id[..6].copy_from_slice(&mac);
@@ -194,26 +190,43 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     // The air. The board goes in before any task that uses it starts.
-    let radio = network_id.and_then(|_| radio::start(p.WIFI, &settings));
+    let radio = if network_id.is_some() {
+        // The ADC source and Wi-Fi don't share the SAR ADC.
+        drop(trng);
+        radio::start(p.WIFI, &settings)
+    } else {
+        // Off the air, it stays on for `set key new`.
+        core::mem::forget(trng);
+        None
+    };
     let channel = if radio.is_some() { settings.channel } else { 0 };
     shared::install_board(Board::new(gateway, node, channel));
     match (network_id, radio) {
-        (Some(network_id), Some((tx, rx))) => {
+        (Some(network_id), Some((manager, tx, rx))) => {
             spawner.spawn(radio::receive(rx).unwrap());
-            spawner.spawn(radio::transmit(tx).unwrap());
-            info!(
-                "on the air: network 0x{network_id:08X}, channel {channel}, {} peer(s)",
-                settings.peers().len()
-            );
+            spawner.spawn(radio::transmit(manager, tx, settings.phy_rate).unwrap());
+            info!("on the air: network 0x{network_id:08X}, channel {channel}");
         }
         (Some(_), None) => error!("off the air: ESP-NOW failed to start"),
         (None, _) => {
-            warn!("off the air: set network_id and at least one peer on the console (type help)")
+            warn!("off the air: set network_id and key on the console (type help)")
         }
     }
     spawner.spawn(node::run().unwrap());
 
     loop {
         Timer::after(Duration::from_secs(3600)).await;
+    }
+}
+
+/// A random, nonzero boot ID: peers bind what they send this boot to it. Needs the true random
+/// source running.
+fn boot_id() -> u32 {
+    let rng = Trng::try_new().expect("the ADC entropy source is running");
+    loop {
+        let id = rng.random();
+        if id != 0 {
+            return id;
+        }
     }
 }

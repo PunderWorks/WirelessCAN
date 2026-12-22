@@ -1,16 +1,283 @@
 {
-  "protocol_version": 1,
-  "note": "Golden packets for WirelessCAN's ESP-NOW protocol (docs/firmware.md, 'Wire protocol'). The Rust firmware and the C++ client library both decode every entry, and re-encode the valid ones byte for byte. Change only with the protocol.",
+  "protocol_version": 2,
+  "note": "Golden packets for WirelessCAN's ESP-NOW protocol (docs/firmware.md, 'Wire protocol'). The Rust firmware and the C++ client library both decode every entry as `receiver`, and re-encode the valid ones byte for byte, sealing with `binding`. `siphash` is SipHash-2-4 under the key 000102..0f, as in the SipHash paper. Change only with the protocol.",
+  "receiver": {
+    "network_id": 1592590337,
+    "boot_id": 184581840,
+    "key": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+  },
+  "siphash": {
+    "key": "000102030405060708090a0b0c0d0e0f",
+    "vectors": [
+      {
+        "message": "",
+        "tag": "310e0edd47db6f72"
+      },
+      {
+        "message": "00",
+        "tag": "fd67dc93c539f874"
+      },
+      {
+        "message": "0001",
+        "tag": "5a4fa9d909806c0d"
+      },
+      {
+        "message": "000102",
+        "tag": "2d7efbd796666785"
+      },
+      {
+        "message": "00010203",
+        "tag": "b7877127e09427cf"
+      },
+      {
+        "message": "0001020304",
+        "tag": "8da699cd64557618"
+      },
+      {
+        "message": "000102030405",
+        "tag": "cee3fe586e46c9cb"
+      },
+      {
+        "message": "00010203040506",
+        "tag": "37d1018bf50002ab"
+      },
+      {
+        "message": "0001020304050607",
+        "tag": "6224939a79f5f593"
+      },
+      {
+        "message": "000102030405060708",
+        "tag": "b0e4a90bdf82009e"
+      },
+      {
+        "message": "00010203040506070809",
+        "tag": "f3b9dd94c5bb5d7a"
+      },
+      {
+        "message": "000102030405060708090a",
+        "tag": "a7ad6b22462fb3f4"
+      },
+      {
+        "message": "000102030405060708090a0b",
+        "tag": "fbe50e86bc8f1e75"
+      },
+      {
+        "message": "000102030405060708090a0b0c",
+        "tag": "903d84c02756ea14"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d",
+        "tag": "eef27a8e90ca23f7"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e",
+        "tag": "e545be4961ca29a1"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f",
+        "tag": "db9bc2577fcc2a3f"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f10",
+        "tag": "9447be2cf5e99a69"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f1011",
+        "tag": "9cd38d96f0b3c14b"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112",
+        "tag": "bd6179a71dc96dbb"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f10111213",
+        "tag": "98eea21af25cd6be"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f1011121314",
+        "tag": "c7673b2eb0cbf2d0"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415",
+        "tag": "883ea3e395675393"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f10111213141516",
+        "tag": "c8ce5ccd8c030ca8"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f1011121314151617",
+        "tag": "94af49f6c650adb8"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718",
+        "tag": "eab8858ade92e1bc"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f10111213141516171819",
+        "tag": "f315bb5bb835d817"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a",
+        "tag": "adcf6b0763612e2f"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b",
+        "tag": "a5c91da7acaa4dde"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",
+        "tag": "716595876650a2a6"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d",
+        "tag": "28ef495c53a387ad"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e",
+        "tag": "42c341d8fa92d832"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "tag": "ce7cf2722f512771"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "tag": "e37859f94623f3a7"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021",
+        "tag": "381205bb1ab0e012"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122",
+        "tag": "ae97a10fd434e015"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223",
+        "tag": "b4a31508beff4d31"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324",
+        "tag": "81396229f0907902"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425",
+        "tag": "4d0cf49ee5d4dcca"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526",
+        "tag": "5c73336a76d8bf9a"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+        "tag": "d0a704536ba93e0e"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728",
+        "tag": "925958fcd6420cad"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526272829",
+        "tag": "a915c29bc8067318"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a",
+        "tag": "952b79f3bc0aa6d4"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b",
+        "tag": "f21df2e41d4535f9"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c",
+        "tag": "87577519048f53a9"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d",
+        "tag": "10a56cf5dfcd9adb"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e",
+        "tag": "eb75095ccd986cd0"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+        "tag": "51a9cb9ecba312e6"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30",
+        "tag": "96afadfc2ce666c7"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031",
+        "tag": "72fe52975a4364ee"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132",
+        "tag": "5a1645b276d592a1"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233",
+        "tag": "b274cb8ebf87870a"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334",
+        "tag": "6f9bb4203de7b381"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435",
+        "tag": "eaecb2a30b22a87f"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536",
+        "tag": "9924a43cc1315724"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637",
+        "tag": "bd838d3aafbf8db7"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738",
+        "tag": "0b1a2a3265d51aea"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536373839",
+        "tag": "135079a3231ce660"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a",
+        "tag": "932b2846e4d70666"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b",
+        "tag": "e1915f5cb1eca46c"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "tag": "f325965ca16d629f"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d",
+        "tag": "575ff28e60381be5"
+      },
+      {
+        "message": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e",
+        "tag": "724506eb4c328a95"
+      }
+    ]
+  },
   "packets": [
     {
       "name": "frames_mixed",
       "description": "An extended data frame, an empty standard frame, standard and extended remote frames.",
-      "hex": "a54301000100ed5eefbe3412efcdab8934120038080102030405060708ff070000002301004004ffffff7f08",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8934120038080102030405060708ff070000002301004004ffffff7f081105859ea248345b",
+      "binding": 184581840,
       "header": {
         "kind": "frames",
         "network_id": 1592590337,
-        "boot_id": 48879,
-        "seq": 4660,
+        "boot_id": 3203338804,
+        "seq": 74565,
         "time_us": 2309737967
       },
       "frames": [
@@ -46,13 +313,14 @@
     },
     {
       "name": "frames_full",
-      "description": "18 extended frames with 8 bytes each: exactly 250 bytes.",
-      "hex": "a54301000100ed5eefbe3412efcdab89000000300800000000000000000100003008010101010101010102000030080202020202020202030000300803030303030303030400003008040404040404040405000030080505050505050505060000300806060606060606060700003008070707070707070708000030080808080808080808090000300809090909090909090a000030080a0a0a0a0a0a0a0a0b000030080b0b0b0b0b0b0b0b0c000030080c0c0c0c0c0c0c0c0d000030080d0d0d0d0d0d0d0d0e000030080e0e0e0e0e0e0e0e0f000030080f0f0f0f0f0f0f0f1000003008101010101010101011000030081111111111111111",
+      "description": "17 extended frames with 8 bytes each: 249 bytes.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab89000000300800000000000000000100003008010101010101010102000030080202020202020202030000300803030303030303030400003008040404040404040405000030080505050505050505060000300806060606060606060700003008070707070707070708000030080808080808080808090000300809090909090909090a000030080a0a0a0a0a0a0a0a0b000030080b0b0b0b0b0b0b0b0c000030080c0c0c0c0c0c0c0c0d000030080d0d0d0d0d0d0d0d0e000030080e0e0e0e0e0e0e0e0f000030080f0f0f0f0f0f0f0f10000030081010101010101010cf35acc1a331796f",
+      "binding": 184581840,
       "header": {
         "kind": "frames",
         "network_id": 1592590337,
-        "boot_id": 48879,
-        "seq": 4660,
+        "boot_id": 3203338804,
+        "seq": 74565,
         "time_us": 2309737967
       },
       "frames": [
@@ -174,25 +442,19 @@
           "remote": false,
           "dlc": 8,
           "data": "1010101010101010"
-        },
-        {
-          "id": 268435473,
-          "extended": true,
-          "remote": false,
-          "dlc": 8,
-          "data": "1111111111111111"
         }
       ]
     },
     {
       "name": "hello_gateway",
-      "description": "A gateway's HELLO: node 40, up an hour, version 0.1, 250-byte payloads.",
-      "hex": "a54301010100ed5eefbe3412efcdab890028100e00000001fa00",
+      "description": "A gateway's HELLO: node 40, up an hour, version 0.2, 250-byte payloads.",
+      "hex": "a54302010100ed5e3412efbe45230100efcdab890028100e00000002fa00acff3285ab8d41fb",
+      "binding": 184581840,
       "header": {
         "kind": "hello",
         "network_id": 1592590337,
-        "boot_id": 48879,
-        "seq": 4660,
+        "boot_id": 3203338804,
+        "seq": 74565,
         "time_us": 2309737967
       },
       "hello": {
@@ -201,7 +463,7 @@
         "uptime_s": 3600,
         "sw_version": [
           0,
-          1
+          2
         ],
         "max_payload": 250
       }
@@ -209,12 +471,13 @@
     {
       "name": "hello_monitor",
       "description": "A monitor without a node ID.",
-      "hex": "a54301010100ed5eefbe3412efcdab890200050000000102fa00",
+      "hex": "a54302010100ed5e3412efbe45230100efcdab890200050000000102fa0097bd8543c753a664",
+      "binding": 184581840,
       "header": {
         "kind": "hello",
         "network_id": 1592590337,
-        "boot_id": 48879,
-        "seq": 4660,
+        "boot_id": 3203338804,
+        "seq": 74565,
         "time_us": 2309737967
       },
       "hello": {
@@ -229,9 +492,43 @@
       }
     },
     {
+      "name": "announce_gateway",
+      "description": "A gateway's ANNOUNCE, bound to 0 (broadcast).",
+      "hex": "a54302020100ed5e3412efbe45230100efcdab890029fdbd6d2e9f860e1d",
+      "binding": 0,
+      "header": {
+        "kind": "announce",
+        "network_id": 1592590337,
+        "boot_id": 3203338804,
+        "seq": 74565,
+        "time_us": 2309737967
+      },
+      "announce": {
+        "role": "gateway",
+        "node_id": 41
+      }
+    },
+    {
+      "name": "announce_air_node",
+      "description": "An air node's ANNOUNCE.",
+      "hex": "a54302020100ed5e3412efbe45230100efcdab89012d8d904f53b63d4704",
+      "binding": 0,
+      "header": {
+        "kind": "announce",
+        "network_id": 1592590337,
+        "boot_id": 3203338804,
+        "seq": 74565,
+        "time_us": 2309737967
+      },
+      "announce": {
+        "role": "air_node",
+        "node_id": 45
+      }
+    },
+    {
       "name": "wcb_packet",
       "description": "Not our magic: a WCB packet starts with its password.",
-      "hex": "52324432706173730000000000000000",
+      "hex": "5232443270617373000000000000000000000000000000000000000000000000000000000000",
       "error": "foreign"
     },
     {
@@ -242,69 +539,117 @@
     },
     {
       "name": "short_header",
-      "description": "15 bytes.",
-      "hex": "a54301000100ed5eefbe3412efcdab",
+      "description": "19 bytes.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab",
       "error": "too_short"
     },
     {
       "name": "too_long",
       "description": "251 bytes.",
-      "hex": "a54301000100ed5eefbe3412efcdab8900010020020102000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020020102098c36706a3cb24d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
       "error": "too_long"
     },
     {
-      "name": "version_2",
-      "description": "An unknown protocol version.",
-      "hex": "a54302000100ed5eefbe3412efcdab8900010020020102",
+      "name": "version_1",
+      "description": "Protocol version 1, which never shipped.",
+      "hex": "a54301000100ed5e3412efbe45230100efcdab8900010020020102dd710c692a1a4054",
       "error": "unsupported_version"
     },
     {
       "name": "kind_9",
       "description": "An unknown packet kind.",
-      "hex": "a54301090100ed5eefbe3412efcdab8900010020020102",
+      "hex": "a54302090100ed5e3412efbe45230100efcdab89000100200201028067d7e8966b9172",
       "error": "unknown_kind"
     },
     {
+      "name": "other_network",
+      "description": "Another droid's network ID, with a tag valid under its own (same) key.",
+      "hex": "a54302000200ed5e3412efbe45230100efcdab89000100200201027c568a6b62251bf3",
+      "error": "other_network"
+    },
+    {
+      "name": "no_room_for_tag",
+      "description": "A header and a 7-byte tag: shorter than any packet.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900000000000000",
+      "error": "too_short"
+    },
+    {
+      "name": "bad_tag_flipped",
+      "description": "One data byte changed after sealing.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020020103098c36706a3cb24d",
+      "error": "bad_tag"
+    },
+    {
+      "name": "bad_tag_key",
+      "description": "Sealed with another key.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020020102a3a91389e3be6bf0",
+      "error": "bad_tag"
+    },
+    {
+      "name": "bad_tag_binding",
+      "description": "Sealed for another boot of the receiver: a replay into a later boot.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020020102a3aebc191de72eb6",
+      "error": "bad_tag"
+    },
+    {
+      "name": "bad_tag_broadcast_frames",
+      "description": "FRAMES bound to 0, as if broadcast: FRAMES are bound to the receiver.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020020102ec03a961977b00e1",
+      "error": "bad_tag"
+    },
+    {
+      "name": "bad_tag_bound_announce",
+      "description": "An ANNOUNCE bound to the receiver: ANNOUNCE is bound to 0.",
+      "hex": "a54302020100ed5e3412efbe45230100efcdab89002999bc776ff962ea44",
+      "error": "bad_tag"
+    },
+    {
       "name": "no_frames",
-      "description": "A FRAMES header alone.",
-      "hex": "a54301000100ed5eefbe3412efcdab89",
+      "description": "A FRAMES header and tag alone.",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab89eb6d10a6843da0c9",
       "error": "no_frames"
     },
     {
       "name": "truncated_record",
       "description": "The last data byte is missing.",
-      "hex": "a54301000100ed5eefbe3412efcdab89000100200201",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab89000100200201e2f280d2a430b4f8",
       "error": "truncated"
     },
     {
       "name": "reserved_id_bit",
       "description": "Bit 31 of the ID is set.",
-      "hex": "a54301000100ed5eefbe3412efcdab89000100a000",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab89000100a0008f1bd99cd0085503",
       "error": "bad_record"
     },
     {
       "name": "dlc_9",
       "description": "A data length over 8.",
-      "hex": "a54301000100ed5eefbe3412efcdab890001002009000000000000000000",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab8900010020090000000000000000007b982b7a44622f69",
       "error": "bad_record"
     },
     {
       "name": "standard_id_too_big",
       "description": "An 11-bit frame with ID 0x800.",
-      "hex": "a54301000100ed5eefbe3412efcdab890008000000",
+      "hex": "a54302000100ed5e3412efbe45230100efcdab89000800000072431e4a7f7db4f2",
       "error": "bad_record"
     },
     {
       "name": "hello_short",
       "description": "A HELLO missing its last byte.",
-      "hex": "a54301010100ed5eefbe3412efcdab890028010000000001fa",
+      "hex": "a54302010100ed5e3412efbe45230100efcdab890028010000000002fa1a7fadaabf200aff",
       "error": "too_short"
     },
     {
       "name": "hello_role_3",
       "description": "An unknown role.",
-      "hex": "a54301010100ed5eefbe3412efcdab890328010000000001fa00",
+      "hex": "a54302010100ed5e3412efbe45230100efcdab890328010000000002fa0072eb102abd3bf4d9",
       "error": "unknown_role"
+    },
+    {
+      "name": "announce_short",
+      "description": "An ANNOUNCE without its node ID.",
+      "hex": "a54302020100ed5e3412efbe45230100efcdab89001d72ecc16e129dfa",
+      "error": "too_short"
     }
   ]
 }

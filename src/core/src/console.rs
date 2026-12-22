@@ -9,6 +9,7 @@ use core::fmt::{self, Write};
 use crate::board::Board;
 use crate::node::State;
 use crate::peers::Mac;
+use crate::protocol::Key;
 use crate::protocol::Role;
 use crate::settings::{BATCH_US, Bitrate, CHANNELS, PhyRate, Settings, SettingsError};
 
@@ -80,6 +81,8 @@ pub struct Context {
     pub mac: Mac,
     /// A random number, for `set network_id new`.
     pub random: u32,
+    /// Random bytes for `set key new`, if a true random source is running.
+    pub random_key: Option<Key>,
 }
 
 /// The settings being edited, and whether they differ from flash.
@@ -92,16 +95,15 @@ pub struct Console {
 const HELP: &str = "\
 commands:
   show                     the settings (staged)
-  mac                      this board's MAC, for the other boards' peer lists
+  mac                      this board's MAC
   set network_id <hex>|new the droid's network ID (the same on every board)
+  set key <32 hex>|new     the droid's network key (the same on every board)
+  key                      print the staged key, to copy to another board
   set channel <1-13>       Wi-Fi channel (Amidala's soft AP channel)
   set node_id <40-49>|none this board's DroneCAN node ID
   set bitrate 1000000|500000
   set batch_us <100-20000> batching window
   set phy_rate <rate>      ESP-NOW rate: 1m 2m 5.5m 11m 6m 12m 24m 54m
-  peer add <mac>           allow a peer (up to 6)
-  peer rm <mac>
-  peer clear
   defaults                 stage the factory settings
   save                     write the staged settings to flash
   reboot                   restart, applying saved settings
@@ -169,25 +171,10 @@ impl Console {
                 }
                 Action::None
             }
-            ("peer", [Some(sub), mac, None]) => {
-                let result = match (sub, mac.map(parse_mac)) {
-                    ("add", Some(Some(mac))) => {
-                        self.staged.add_peer(mac, &ctx.mac).map_err(Msg::from)
-                    }
-                    ("rm", Some(Some(mac))) => self.staged.remove_peer(&mac).map_err(Msg::from),
-                    ("clear", None) => {
-                        self.staged.clear_peers();
-                        Ok(())
-                    }
-                    ("add" | "rm", Some(None)) => Err(Msg("a MAC looks like 02:00:00:00:00:01")),
-                    _ => Err(Msg("usage: peer add <mac> | peer rm <mac> | peer clear")),
-                };
-                match result {
-                    Ok(()) => {
-                        self.dirty = true;
-                        self.show_key("peers", out)?;
-                    }
-                    Err(e) => writeln!(out, "error: {e}")?,
+            ("key", [None, ..]) => {
+                match &self.staged.key {
+                    Some(key) => writeln!(out, "{}", KeyFmt(key))?,
+                    None => writeln!(out, "unset")?,
                 }
                 Action::None
             }
@@ -221,6 +208,15 @@ impl Console {
                     ctx.random
                 } else {
                     parse_hex_u32(value).ok_or(Msg("network_id is hex, like 0x1A2B3C4D, or new"))?
+                });
+                Ok(())
+            }
+            "key" => {
+                s.key = Some(if value == "new" {
+                    ctx.random_key
+                        .ok_or(Msg("no true random source; use set key <32 hex>"))?
+                } else {
+                    parse_key(value).ok_or(Msg("key is 32 hex digits, or new"))?
                 });
                 Ok(())
             }
@@ -265,17 +261,17 @@ impl Console {
     fn show(&self, out: &mut impl Write) -> fmt::Result {
         for key in [
             "network_id",
+            "key",
             "channel",
             "node_id",
             "bitrate",
             "batch_us",
             "phy_rate",
-            "peers",
         ] {
             self.show_key(key, out)?;
         }
         if !self.staged.air_ready() {
-            writeln!(out, "(off the air until network_id and a peer are set)")?;
+            writeln!(out, "(off the air until network_id and key are set)")?;
         }
         if self.dirty {
             writeln!(out, "(unsaved changes: save, then reboot)")?;
@@ -298,17 +294,16 @@ impl Console {
             },
             "bitrate" => writeln!(out, "{}", s.bitrate.bits_per_second()),
             "batch_us" => writeln!(out, "{}", s.batch_us),
-            "phy_rate" => writeln!(out, "{}", s.phy_rate.name()),
-            _ => {
-                if s.peers().is_empty() {
-                    return writeln!(out, "none");
+            "key" => writeln!(
+                out,
+                "{}",
+                if s.key.is_some() {
+                    "set (key prints it)"
+                } else {
+                    "unset"
                 }
-                for (i, mac) in s.peers().iter().enumerate() {
-                    let sep = if i == 0 { "" } else { " " };
-                    write!(out, "{sep}{}", MacFmt(mac))?;
-                }
-                writeln!(out)
-            }
+            ),
+            _ => writeln!(out, "{}", s.phy_rate.name()),
         }
     }
 }
@@ -329,29 +324,31 @@ impl From<SettingsError> for Msg {
             SettingsError::Channel => "channel is 1 to 13",
             SettingsError::NodeId => "node_id is 40 to 49, or none",
             SettingsError::BatchUs => "batch_us is 100 to 20000",
-            SettingsError::PeerListFull => "the peer list is full (6)",
-            SettingsError::PeerExists => "already a peer",
-            SettingsError::PeerUnknown => "not a peer",
-            SettingsError::PeerNotUnicast => "not a station MAC (broadcast, multicast or zero)",
-            SettingsError::PeerIsSelf => "that is this board's own MAC",
         })
     }
 }
 
 const _: () = assert!(*CHANNELS.start() == 1 && *BATCH_US.start() == 100);
 
-/// Parses `02:00:00:00:00:01` (or with `-`), either case.
-pub fn parse_mac(s: &str) -> Option<Mac> {
-    let mut mac = [0u8; 6];
-    let mut parts = s.split([':', '-']);
-    for byte in &mut mac {
-        let p = parts.next()?;
-        if p.len() != 2 {
-            return None;
-        }
-        *byte = u8::from_str_radix(p, 16).ok()?;
+/// Parses a key: 32 hex digits, either case.
+fn parse_key(s: &str) -> Option<Key> {
+    if s.len() != 32 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
-    parts.next().is_none().then_some(mac)
+    let mut key = [0u8; 16];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(key)
+}
+
+/// Formats a key as 32 lowercase hex digits.
+struct KeyFmt<'a>(&'a Key);
+
+impl fmt::Display for KeyFmt<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
 }
 
 fn parse_hex_u32(s: &str) -> Option<u32> {
@@ -425,8 +422,8 @@ pub fn write_stats(
     )?;
     writeln!(
         out,
-        "echoes {} foreign {} rejected {}",
-        s.loop_suspect, s.packets_foreign, s.packets_rejected
+        "echoes {} foreign {} rejected {} peers-full {}",
+        s.loop_suspect, s.packets_foreign, s.packets_rejected, s.peers_full
     )?;
     match board.node() {
         Some(n) => {
@@ -461,7 +458,7 @@ pub fn write_stats(
             Some(Role::Gateway) => "gateway",
             Some(Role::AirNode) => "air-node",
             Some(Role::Monitor) => "monitor",
-            None => "unheard",
+            None => "unknown",
         };
         writeln!(
             out,
@@ -493,6 +490,7 @@ mod tests {
     const CTX: Context = Context {
         mac: [0x02, 0, 0, 0, 0, 0xAA],
         random: 0x1234_ABCD,
+        random_key: Some([0xA5; 16]),
     };
 
     fn run(c: &mut Console, line: &str) -> (Action, String) {
@@ -528,10 +526,10 @@ mod tests {
         let (a, out) = run(&mut c, "show");
         assert_eq!(a, Action::None);
         assert!(out.contains("network_id  unset"));
-        assert!(out.contains("peers       none"));
+        assert!(out.contains("key         unset"));
         assert!(out.contains("off the air"));
         assert!(!out.contains("unsaved"));
-        assert!(run(&mut c, "help").1.contains("peer add"));
+        assert!(run(&mut c, "help").1.contains("set key"));
         assert_eq!(run(&mut c, "mac").1, "02:00:00:00:00:aa\n");
         assert_eq!(run(&mut c, "   ").0, Action::None);
         assert!(run(&mut c, "bogus").1.starts_with("error: unknown command"));
@@ -592,46 +590,42 @@ mod tests {
     }
 
     #[test]
-    fn edits_the_peer_list() {
+    fn sets_and_prints_the_key() {
         let mut c = Console::new(Settings::default());
+        assert_eq!(run(&mut c, "key").1, "unset\n");
         assert_eq!(
-            run(&mut c, "peer add 02:00:00:00:00:01").1,
-            "peers       02:00:00:00:00:01\n"
+            run(&mut c, "set key 0F1E2D3C4B5A69788796a5b4c3d2e1f0").1,
+            "key         set (key prints it)\n"
         );
-        assert_eq!(
-            run(&mut c, "peer add 02-00-00-00-00-0B").1,
-            "peers       02:00:00:00:00:01 02:00:00:00:00:0b\n"
-        );
-        assert!(
-            run(&mut c, "peer add 02:00:00:00:00:01")
-                .1
-                .contains("already")
-        );
-        assert!(
-            run(&mut c, "peer add 02:00:00:00:00:aa")
-                .1
-                .contains("own MAC")
-        );
-        assert!(
-            run(&mut c, "peer add ff:ff:ff:ff:ff:ff")
-                .1
-                .contains("not a station")
-        );
-        assert!(run(&mut c, "peer add 02:00:00").1.contains("looks like"));
-        assert!(
-            run(&mut c, "peer rm 02:00:00:00:00:09")
-                .1
-                .contains("not a peer")
-        );
-        run(&mut c, "peer rm 02:00:00:00:00:01");
-        assert_eq!(c.staged.peers(), [[0x02, 0, 0, 0, 0, 0x0B]]);
-        run(&mut c, "peer clear");
-        assert!(c.staged.peers().is_empty());
-        assert!(run(&mut c, "peer list").1.contains("usage"));
-        for n in 1..=7 {
-            let out = run(&mut c, &format!("peer add 02:00:00:00:00:0{n}")).1;
-            assert_eq!(out.contains("full"), n == 7);
+        assert!(c.has_unsaved_changes());
+        assert_eq!(run(&mut c, "key").1, "0f1e2d3c4b5a69788796a5b4c3d2e1f0\n");
+        let shown = run(&mut c, "show").1;
+        assert!(!shown.contains("0f1e"), "show never prints the key");
+        assert!(shown.contains("off the air until network_id and key"));
+        run(&mut c, "set network_id 1");
+        assert!(!run(&mut c, "show").1.contains("off the air"));
+        run(&mut c, "set key new");
+        assert_eq!(c.staged.key, Some([0xA5; 16]));
+        for bad in [
+            "0f1e2d3c4b5a69788796a5b4c3d2e1f",
+            "0f1e2d3c4b5a69788796a5b4c3d2e1f00",
+            "0f1e2d3c4b5a69788796a5b4c3d2e1fg",
+            "0f1e2d3c4b5a69788796a5b4c3d2e1é",
+            "+f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        ] {
+            let out = run(&mut c, &format!("set key {bad}")).1;
+            assert!(out.contains("32 hex digits"), "{bad}: {out}");
         }
+        assert_eq!(c.staged.key, Some([0xA5; 16]));
+        assert!(run(&mut c, "key extra").1.starts_with("error"));
+        let no_entropy = Context {
+            random_key: None,
+            ..CTX
+        };
+        let mut out = String::new();
+        c.run("set key new", &no_entropy, &mut out);
+        assert!(out.contains("no true random source"), "{out}");
+        assert_eq!(c.staged.key, Some([0xA5; 16]));
     }
 
     #[test]
@@ -660,40 +654,47 @@ mod tests {
     }
 
     #[test]
-    fn parses_macs() {
-        assert_eq!(
-            parse_mac("AA:bb:01:02:03:04"),
-            Some([0xAA, 0xBB, 1, 2, 3, 4])
-        );
-        assert_eq!(parse_mac("aa:bb:01:02:03"), None);
-        assert_eq!(parse_mac("aa:bb:01:02:03:04:05"), None);
-        assert_eq!(parse_mac("aa:bb:1:02:03:04"), None);
-        assert_eq!(parse_mac("aa:bb:zz:02:03:04"), None);
-    }
-
-    #[test]
     fn writes_stats() {
+        use crate::protocol::{Announce, Header, Kind, MAX_PAYLOAD, encode_announce};
         let peer = [0x02, 0, 0, 0, 0, 1];
         let config = Config {
             network_id: 1,
+            key: [3; 16],
             boot_id: 1,
             node_id: 40,
             sw_version: (0, 1),
             batch_us: 1000,
         };
-        let gw = Gateway::new(config, &[peer], 0).unwrap();
+        let mut announce = [0; MAX_PAYLOAD];
+        let header = Header {
+            kind: Kind::Announce,
+            network_id: 1,
+            boot_id: 9,
+            seq: 0,
+            time_us: 0,
+        };
+        let body = Announce {
+            role: Role::AirNode,
+            node_id: 45,
+        };
+        let len = encode_announce(&header, &body, &config.key, &mut announce);
+        let announce = &announce[..len];
         let wire = WireStatus {
             frames_rx: 5,
             bus_off: true,
             ..WireStatus::default()
         };
         let mut out = String::new();
-        let board = Board::new(Gateway::new(config, &[peer], 0).unwrap(), None, 1);
+        let mut board = Board::new(Gateway::new(config, 0), None, 1);
+        board.on_air_packet(&peer, announce, -60, 1_000_000);
         write_stats(&mut out, &board, &wire, 2_000_000).unwrap();
         assert!(out.starts_with("uptime 2 s, peers online 0/1\n"));
         assert!(out.contains("wire: rx 5 tx 0"));
         assert!(out.contains("BUS OFF"));
-        assert!(out.contains("peer 02:00:00:00:00:01 unheard node 0 offline"));
+        assert!(
+            out.contains("peer 02:00:00:00:00:01 air-node node 45 offline rssi -60 heard 1000 ms")
+        );
+        assert!(out.contains("peers-full 0"));
         assert!(out.contains("node none\n"));
 
         let identity = Identity {
@@ -701,7 +702,8 @@ mod tests {
             hardware: (1, 0),
             unique_id: [0; 16],
         };
-        let mut board = Board::new(gw, Some(Node::new(40, identity, 0)), 1);
+        let mut board = Board::new(Gateway::new(config, 0), Some(Node::new(40, identity, 0)), 1);
+        board.on_air_packet(&peer, announce, -60, 0);
         let line = |b: &Board, now| {
             let mut out = String::new();
             write_stats(&mut out, b, &wire, now).unwrap();
@@ -726,12 +728,13 @@ mod tests {
         let gw = || {
             let config = Config {
                 network_id: 1,
+                key: [3; 16],
                 boot_id: 1,
                 node_id: 40,
                 sw_version: (0, 1),
                 batch_us: 1000,
             };
-            Gateway::new(config, &[], 0).unwrap()
+            Gateway::new(config, 0)
         };
         let identity = Identity {
             descriptor: AppDescriptor::new(NAME, 1, 0, 0, 0, 1, 0, 0),

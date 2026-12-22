@@ -134,7 +134,7 @@ little-endian.
 | 3 | kind | `u8` | 0 `FRAMES`, 1 `HELLO`, 2 `ANNOUNCE` |
 | 4 | network_id | `u32` | Chosen at setup. A packet with another ID is dropped before its tag is checked: it is another droid's, or noise. |
 | 8 | boot_id | `u32` | Random and nonzero at each boot. Peers bind the packets they send this sender to it. |
-| 12 | seq | `u32` | +1 per packet this sender sends, of any kind; starts at 0 at boot. 32 bits don't wrap in practice (years at full load), so sequence tracking never resets within a boot. |
+| 12 | seq | `u32` | Unicasts (`HELLO`, `FRAMES`) count per receiver: +1 per packet sent to that peer, so a receiver sees every number and a gap is a loss. A peer added to the sender's table starts above every number already sent to anyone, so a peer dropped and found again never sees the numbers go back. `ANNOUNCE` has its own count, which receivers don't track. 32 bits don't wrap in practice (years at full load), so sequence tracking never resets within a boot. |
 | 16 | time_us | `u32` | The sender's clock when the first frame in the packet was received (`FRAMES`), or when sent. Lets a monitor line up frames and measure latency; never used to decide anything. |
 
 Then the kind's body, then the 8-byte tag.
@@ -189,14 +189,17 @@ Broadcast once a second and once at boot, bound to 0. It says "a member is at th
   rather than at its next second. The other side, which then has a `HELLO` from a new member,
   answers the same way, so the link is up within a few milliseconds of a boot.
 - **Sequence rules.** Per peer, the receiver keeps the sender's current `boot_id` and its last
-  accepted `seq`. A packet from the current boot must be ahead of the last (repeats and older
-  packets are duplicates, gaps are counted as lost). A `HELLO` or `FRAMES` with a new `boot_id`
+  accepted `seq` of a `HELLO` or `FRAMES`. A packet from the current boot must be ahead of the
+  last (repeats and older packets are duplicates, gaps are counted as lost). A `HELLO` or `FRAMES` with a new `boot_id`
   starts tracking that boot, and the previous one is *retired*. A packet from a retired boot (the
   last 4 per peer are kept) is rejected, which stops a recording made earlier in this receiver's
-  boot from being replayed after the sender restarts.
+  boot from being replayed after the sender restarts. An `ANNOUNCE` from a retired boot is
+  ignored too.
+- A verified `HELLO` or `FRAMES` from a MAC not in the table adds it too (a peer that dropped
+  this board from a full table and found it again).
 - **The table** holds 6 peers (LinkStatus's cap). When it is full, a new member replaces the peer
-  that has been offline longest, if that is more than 30 s; otherwise it is ignored and counted
-  (`peers_full`). The firmware registers each peer's MAC with ESP-NOW for unicast and removes it
+  that has been offline longest (since its last `HELLO`, or since it was added if it sent none),
+  if that is more than 30 s; otherwise it is ignored and counted (`peers_full`). The firmware registers each peer's MAC with ESP-NOW for unicast and removes it
   when replaced.
 - A replayed `ANNOUNCE` can at most point a peer at a stale `boot_id` until the genuine sender's
   next `ANNOUNCE`, a second later, or take a free table slot. It can't make a peer online or get a
@@ -296,13 +299,14 @@ runs whether or not the board is on the air.
 - GetNodeInfo answered with the name `com.punderworks.wirelesscan`, the PunderWorks app descriptor
   (placed in `.flash.appdesc.punderworks`, as on DPS, so GetNodeInfo and the image can't
   disagree), hardware version 1.0 and the eFuse MAC zero-padded as the unique ID.
-- Health: OK; WARNING when a configured peer is offline (after a 5 s grace period from boot) or an
+- Health: OK; WARNING when a known peer other than a monitor (monitors come and go) is offline
+  (after a 5 s grace period from boot) or an
   echo was counted in the last 10 s; ERROR when CAN is bus-off.
 - The node sees every frame the gateway takes from the wire and puts on it from the air, since
   TWAI doesn't show a controller its own transmissions. Its own frames go to both the wire and the
   air, like any frame from this bus.
 - **`punderworks.wireless.LinkStatus`** (message 20700, priority 24, 1 Hz), in PunderCAN since
-  v0.7.0. A configured peer not heard yet reports node 0, role 0 and `last_heard_ms` 65535.
+  v0.7.0. A peer's node and role come from its `ANNOUNCE` or `HELLO`.
 
   ```
   # punderworks.wireless.LinkStatus (20700)
@@ -507,6 +511,9 @@ above.
 
 - The bench must check that tagging every unicast costs the C3 little at full load (SipHash per
   receiver), and how quickly peers find each other after a power-up.
+- The boot ID and `set key new` need true random numbers. The firmware runs the C3's ADC entropy
+  source until the radio starts (the radio is a source itself, and the two don't share the SAR
+  ADC). If the radio fails to start, `set key new` refuses and asks for a key in hex.
 
 ### Bench checklist
 

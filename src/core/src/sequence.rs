@@ -1,46 +1,80 @@
-//! Per-sender sequence tracking: finds lost, repeated and out-of-order packets, and restarts.
+//! Per-sender sequence tracking (docs/firmware.md, "Sequence rules"): finds lost and repeated
+//! packets, follows the sender's restarts, and refuses its retired boots.
+//!
+//! A sender numbers the unicasts it sends each receiver from 0 at boot, and 32 bits don't wrap, so
+//! tracking never resets within a boot: a packet from the current boot must be ahead of the last.
 
-/// What a packet's sequence number says about it.
+/// How many of a sender's earlier boots are remembered and refused.
+pub const RETIRED: usize = 4;
+
+/// What a packet's boot ID and sequence number say about it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
-    /// The first packet heard from this sender, or the first since it restarted (new boot ID) or
-    /// since tracking was reset. Accept it.
+    /// The first packet of a boot not seen before. Accept it.
     Fresh,
-    /// Newer than the last; `lost` packets were skipped. Accept it.
-    InOrder { lost: u16 },
-    /// The same as, or older than, the last accepted packet. Drop it.
+    /// Ahead of the last packet from the current boot; `lost` packets were skipped. Accept it.
+    InOrder { lost: u32 },
+    /// The same as, or older than, the last accepted packet from the current boot. Drop it.
     Duplicate,
+    /// From one of the sender's earlier boots: a replay. Drop it.
+    Retired,
 }
 
-/// The last accepted (boot ID, sequence number) of one sender.
+impl Verdict {
+    pub fn accepted(self) -> bool {
+        matches!(self, Self::Fresh | Self::InOrder { .. })
+    }
+}
+
+/// One sender's current boot and last accepted sequence number, and its retired boots.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tracker {
-    last: Option<(u16, u16)>,
+    current: Option<(u32, u32)>,
+    retired: [Option<u32>; RETIRED],
+    next_retired: usize,
 }
 
 impl Tracker {
-    /// Classifies a packet and, unless it's a duplicate, makes it the last accepted one.
-    ///
-    /// Sequence numbers wrap: a packet counts as newer when it is less than half the number space
-    /// (32,768) ahead of the last. The caller resets the tracker when a sender has been silent long
-    /// enough for that to be ambiguous ([`Tracker::reset`]).
-    pub fn check(&mut self, boot_id: u16, seq: u16) -> Verdict {
-        let verdict = match self.last {
-            Some((boot, last)) if boot == boot_id => {
-                let ahead = seq.wrapping_sub(last);
-                if ahead == 0 || ahead >= 0x8000 {
-                    return Verdict::Duplicate;
-                }
-                Verdict::InOrder { lost: ahead - 1 }
-            }
-            _ => Verdict::Fresh,
-        };
-        self.last = Some((boot_id, seq));
+    /// Classifies a tracked packet (a FRAMES or HELLO) and, if it's accepted, makes it the last
+    /// one. A new boot retires the current one.
+    pub fn check(&mut self, boot_id: u32, seq: u32) -> Verdict {
+        let verdict = self.peek(boot_id, seq);
+        if verdict == Verdict::Fresh
+            && let Some((old, _)) = self.current
+        {
+            self.retired[self.next_retired] = Some(old);
+            self.next_retired = (self.next_retired + 1) % RETIRED;
+        }
+        if verdict.accepted() {
+            self.current = Some((boot_id, seq));
+        }
         verdict
     }
 
-    pub fn reset(&mut self) {
-        self.last = None;
+    /// What [`Tracker::check`] would say, changing nothing.
+    pub fn peek(&self, boot_id: u32, seq: u32) -> Verdict {
+        match self.current {
+            Some((boot, last)) if boot == boot_id => {
+                if seq > last {
+                    Verdict::InOrder {
+                        lost: seq - last - 1,
+                    }
+                } else {
+                    Verdict::Duplicate
+                }
+            }
+            _ if self.is_retired(boot_id) => Verdict::Retired,
+            _ => Verdict::Fresh,
+        }
+    }
+
+    pub fn is_retired(&self, boot_id: u32) -> bool {
+        self.retired.contains(&Some(boot_id))
+    }
+
+    /// The boot being tracked.
+    pub fn boot(&self) -> Option<u32> {
+        self.current.map(|(boot, _)| boot)
     }
 }
 
@@ -57,30 +91,55 @@ mod tests {
         assert_eq!(t.check(1, 14), Verdict::InOrder { lost: 2 });
         assert_eq!(t.check(1, 12), Verdict::Duplicate); // late, older
         assert_eq!(t.check(1, 15), Verdict::InOrder { lost: 0 });
+        assert_eq!(t.boot(), Some(1));
     }
 
     #[test]
-    fn handles_wrapping() {
+    fn never_wraps() {
         let mut t = Tracker::default();
-        t.check(1, 0xFFFE);
-        assert_eq!(t.check(1, 0xFFFF), Verdict::InOrder { lost: 0 });
-        assert_eq!(t.check(1, 0x0001), Verdict::InOrder { lost: 1 });
-        assert_eq!(t.check(1, 0xFFFF), Verdict::Duplicate);
+        t.check(1, u32::MAX - 1);
+        assert_eq!(t.check(1, u32::MAX), Verdict::InOrder { lost: 0 });
+        assert_eq!(t.check(1, 0), Verdict::Duplicate);
+        // Far ahead is still ahead: there's no window to fall out of.
+        let mut t = Tracker::default();
+        t.check(1, 0);
+        assert_eq!(
+            t.check(1, 0x9000_0000),
+            Verdict::InOrder { lost: 0x8FFF_FFFF }
+        );
     }
 
     #[test]
-    fn a_new_boot_id_starts_over() {
+    fn a_new_boot_starts_over_and_retires_the_old_one() {
         let mut t = Tracker::default();
         t.check(1, 500);
         assert_eq!(t.check(2, 0), Verdict::Fresh);
         assert_eq!(t.check(2, 1), Verdict::InOrder { lost: 0 });
+        assert_eq!(t.check(1, 501), Verdict::Retired);
+        assert_eq!(t.boot(), Some(2), "a retired boot changes nothing");
     }
 
     #[test]
-    fn reset_forgets_the_sender() {
+    fn remembers_the_last_four_boots() {
         let mut t = Tracker::default();
-        t.check(1, 100);
-        t.reset();
-        assert_eq!(t.check(1, 5), Verdict::Fresh);
+        for boot in 1..=6 {
+            assert_eq!(t.check(boot, 0), Verdict::Fresh);
+        }
+        // 6 is current; 2–5 are retired; 1 has been forgotten.
+        for boot in 2..=5 {
+            assert_eq!(t.peek(boot, 9), Verdict::Retired);
+        }
+        assert_eq!(t.peek(1, 9), Verdict::Fresh);
+    }
+
+    #[test]
+    fn peek_changes_nothing() {
+        let mut t = Tracker::default();
+        assert_eq!(t.peek(1, 0), Verdict::Fresh);
+        assert_eq!(t.boot(), None);
+        t.check(1, 5);
+        assert_eq!(t.peek(1, 6), Verdict::InOrder { lost: 0 });
+        assert_eq!(t.check(1, 6), Verdict::InOrder { lost: 0 });
+        assert!(Verdict::Fresh.accepted() && !Verdict::Retired.accepted());
     }
 }

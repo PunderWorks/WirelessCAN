@@ -1,12 +1,14 @@
-//! A simulated droid: several gateways, each on its own wire, joined by a lossy air. Checks the
-//! forwarding rules end to end (docs/firmware.md, "Forwarding rules").
+//! A simulated droid: several gateways, each on its own wire, joined by a lossy air. Checks
+//! discovery and the forwarding rules end to end (docs/firmware.md, "Discovery" and "Forwarding
+//! rules").
 
 use wcan_core::frame::Frame;
 use wcan_core::gateway::{Config, Gateway, Outgoing, Stats};
 use wcan_core::peers::Mac;
-use wcan_core::protocol::MAX_PAYLOAD;
+use wcan_core::protocol::{Key, MAX_PAYLOAD};
 
 const NET: u32 = 0x5EED_0001;
+const KEY: Key = *b"droid key 16 byt";
 const STEP_US: u64 = 100;
 
 struct Board {
@@ -27,6 +29,8 @@ struct Sim {
     wires: Vec<Vec<Frame>>,
     now: u64,
     lose: LoseFn,
+    /// Every packet that crossed the air: from, to, payload.
+    heard: Vec<InFlight>,
 }
 
 fn mac(n: usize) -> Mac {
@@ -34,30 +38,20 @@ fn mac(n: usize) -> Mac {
 }
 
 impl Sim {
-    /// One board per entry of `wires`, giving its wire; every board peers with every other.
+    /// One board per entry of `wires`, giving its wire, all in one network. Nothing is configured
+    /// but the network ID and key: the boards find each other.
     fn new(wires: &[usize]) -> Self {
-        Self::with_networks(&wires.iter().map(|&w| (w, NET)).collect::<Vec<_>>())
+        Self::with_networks(&wires.iter().map(|&w| (w, NET, KEY)).collect::<Vec<_>>())
     }
 
-    fn with_networks(boards: &[(usize, u32)]) -> Self {
-        let macs: Vec<Mac> = (0..boards.len()).map(mac).collect();
+    fn with_networks(boards: &[(usize, u32, Key)]) -> Self {
         let boards: Vec<Board> = boards
             .iter()
             .enumerate()
-            .map(|(i, &(wire, network_id))| {
-                let peers: Vec<Mac> = macs.iter().copied().filter(|m| *m != macs[i]).collect();
-                let config = Config {
-                    network_id,
-                    boot_id: 0x100 + i as u16,
-                    node_id: 40 + i as u8,
-                    sw_version: (0, 1),
-                    batch_us: 1000,
-                };
-                Board {
-                    mac: macs[i],
-                    wire,
-                    gateway: Gateway::new(config, &peers, 0).unwrap(),
-                }
+            .map(|(i, &(wire, network_id, key))| Board {
+                mac: mac(i),
+                wire,
+                gateway: Gateway::new(config(i, network_id, key, 0x100 + i as u32), 0),
             })
             .collect();
         let wire_count = boards.iter().map(|b| b.wire).max().unwrap() + 1;
@@ -66,7 +60,21 @@ impl Sim {
             wires: vec![Vec::new(); wire_count],
             now: 0,
             lose: Box::new(|_, _, _| false),
+            heard: Vec::new(),
         }
+    }
+
+    /// Board `i` restarts with a new boot ID.
+    fn reboot(&mut self, i: usize, boot_id: u32) {
+        self.boards[i].gateway = Gateway::new(config(i, NET, KEY, boot_id), self.now);
+    }
+
+    /// Delivers a payload as if board `from` had sent it to board `to` now.
+    fn inject(&mut self, from: usize, to: usize, payload: &[u8]) {
+        let mac = self.boards[from].mac;
+        self.boards[to]
+            .gateway
+            .on_air_packet(&mac, payload, -55, self.now);
     }
 
     /// A node on `wire` sends `frame`: every gateway on that wire hears it.
@@ -83,21 +91,14 @@ impl Sim {
             let mut buf = [0; MAX_PAYLOAD];
             while let Some(out) = self.boards[i].gateway.poll_air(self.now, &mut buf) {
                 match out {
-                    Outgoing::Hello(n) => {
+                    Outgoing::Broadcast(n) => {
                         for j in (0..self.boards.len()).filter(|&j| j != i) {
                             flying.push((i, j, buf[..n].to_vec()));
                         }
                     }
-                    Outgoing::Frames(n) => {
-                        let dest: Vec<Mac> = self.boards[i]
-                            .gateway
-                            .online_peers(self.now)
-                            .copied()
-                            .collect();
-                        for m in dest {
-                            let j = self.boards.iter().position(|b| b.mac == m).unwrap();
-                            flying.push((i, j, buf[..n].to_vec()));
-                        }
+                    Outgoing::Unicast { to, len } => {
+                        let j = self.boards.iter().position(|b| b.mac == to).unwrap();
+                        flying.push((i, j, buf[..len].to_vec()));
                     }
                 }
             }
@@ -106,10 +107,8 @@ impl Sim {
             if (self.lose)(i, j, &payload) {
                 continue;
             }
-            let from = self.boards[i].mac;
-            self.boards[j]
-                .gateway
-                .on_air_packet(&from, &payload, -55, self.now);
+            self.inject(i, j, &payload);
+            self.heard.push((i, j, payload));
         }
         for i in 0..self.boards.len() {
             while let Some(f) = self.boards[i].gateway.next_wire_frame(self.now) {
@@ -133,9 +132,21 @@ impl Sim {
         }
     }
 
-    /// Long enough for every board's boot HELLO to bring its peers online.
+    /// Long enough for every board's boot ANNOUNCE, and the HELLOs it sets off, to bring its
+    /// peers online.
     fn settle(&mut self) {
         self.run_for(10 * STEP_US);
+    }
+
+    /// The last FRAMES packet that crossed from `from` to `to`.
+    fn last_frames(&self, from: usize, to: usize) -> Vec<u8> {
+        self.heard
+            .iter()
+            .rev()
+            .find(|(i, j, p)| (*i, *j) == (from, to) && p[3] == 0)
+            .unwrap()
+            .2
+            .clone()
     }
 
     fn stats(&self, board: usize) -> Stats {
@@ -143,8 +154,101 @@ impl Sim {
     }
 }
 
+fn config(i: usize, network_id: u32, key: Key, boot_id: u32) -> Config {
+    Config {
+        network_id,
+        key,
+        boot_id,
+        node_id: 40 + i as u8,
+        sw_version: (0, 2),
+        batch_us: 1000,
+    }
+}
+
 fn frame(n: u32) -> Frame {
     Frame::data(24 << 24 | 0x1000 | n, true, &n.to_le_bytes()).unwrap()
+}
+
+#[test]
+fn boards_find_each_other_from_cold() {
+    let mut sim = Sim::new(&[0, 1, 2]);
+    sim.step();
+    assert!(sim.boards.iter().all(|b| b.gateway.peers().count() == 2));
+    sim.settle();
+    for b in &sim.boards {
+        assert_eq!(b.gateway.online_peers(sim.now).count(), 2);
+        let mut nodes: Vec<u8> = b.gateway.peers().map(|p| p.node_id).collect();
+        nodes.sort();
+        assert_eq!(nodes.len(), 2);
+    }
+    // A board powered up later joins within a step or two.
+    let mut sim = Sim::new(&[0, 1]);
+    sim.run_for(3_000_000);
+    sim.boards.push(Board {
+        mac: mac(2),
+        wire: 2,
+        gateway: Gateway::new(config(2, NET, KEY, 0x777), sim.now),
+    });
+    sim.wires.push(Vec::new());
+    sim.run_for(3 * STEP_US);
+    for b in &sim.boards {
+        assert_eq!(b.gateway.online_peers(sim.now).count(), 2);
+    }
+    sim.send(2, frame(9));
+    sim.run_for(2000);
+    assert_eq!(sim.wires[0], [frame(9)]);
+}
+
+#[test]
+fn a_board_with_the_wrong_key_is_ignored() {
+    let mut sim = Sim::with_networks(&[(0, NET, KEY), (1, NET, *b"another droid ky")]);
+    sim.settle();
+    sim.send(0, frame(1));
+    sim.run_for(20_000);
+    assert!(sim.wires[1].is_empty());
+    for b in 0..2 {
+        assert_eq!(sim.boards[b].gateway.peers().count(), 0);
+        assert!(sim.stats(b).packets_rejected > 0);
+    }
+}
+
+#[test]
+fn a_recording_cant_be_replayed_after_the_receiver_restarts() {
+    let mut sim = Sim::new(&[0, 1]);
+    sim.settle();
+    sim.send(0, frame(1));
+    sim.run_for(2000);
+    let recorded = sim.last_frames(0, 1);
+    sim.reboot(1, 0xB00B);
+    sim.settle();
+    let rejected = sim.stats(1).packets_rejected;
+    sim.inject(0, 1, &recorded);
+    sim.run_for(2000);
+    assert_eq!(sim.wires[1], [frame(1)], "sealed for the old boot: refused");
+    assert_eq!(sim.stats(1).packets_rejected, rejected + 1);
+}
+
+#[test]
+fn a_recording_cant_be_replayed_after_the_sender_restarts() {
+    let mut sim = Sim::new(&[0, 1]);
+    sim.settle();
+    sim.send(0, frame(1));
+    sim.run_for(2000);
+    let recorded = sim.last_frames(0, 1);
+    sim.reboot(0, 0xB00B);
+    sim.settle();
+    // Board 0 has numbered from 0 again, so the old recording is ahead of it, but its boot is
+    // retired.
+    sim.inject(0, 1, &recorded);
+    sim.run_for(2000);
+    assert_eq!(sim.wires[1], [frame(1)]);
+    sim.send(0, frame(2));
+    sim.run_for(2000);
+    assert_eq!(
+        sim.wires[1],
+        [frame(1), frame(2)],
+        "the link itself is fine"
+    );
 }
 
 #[test]
@@ -303,13 +407,14 @@ fn a_wire_with_two_gateways_still_sends_each_frame_once() {
 
 #[test]
 fn another_droids_network_is_ignored() {
-    let mut sim = Sim::with_networks(&[(0, NET), (1, NET + 1)]);
+    let mut sim = Sim::with_networks(&[(0, NET, KEY), (1, NET + 1, KEY)]);
     sim.settle();
     sim.send(0, frame(1));
     sim.run_for(20_000);
     assert!(sim.wires[1].is_empty());
     assert!(sim.stats(1).packets_rejected > 0);
     assert_eq!(sim.stats(0).frames_no_peer, 1, "board 0 never saw a peer");
+    assert_eq!(sim.boards[1].gateway.peers().count(), 0);
 }
 
 #[test]
@@ -319,15 +424,7 @@ fn the_link_survives_a_peer_restarting() {
     sim.send(0, frame(1));
     sim.run_for(5000);
     // Board 0 reboots: a new gateway with a new boot ID, sequence starting over.
-    let peers = [mac(1)];
-    let config = Config {
-        network_id: NET,
-        boot_id: 0xABCD,
-        node_id: 40,
-        sw_version: (0, 1),
-        batch_us: 1000,
-    };
-    sim.boards[0].gateway = Gateway::new(config, &peers, sim.now).unwrap();
+    sim.reboot(0, 0xABCD);
     sim.settle();
     sim.send(0, frame(2));
     sim.run_for(5000);
