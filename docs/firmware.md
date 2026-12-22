@@ -406,7 +406,7 @@ PunderCAN. Specified here because it shares the wire protocol.
   the network was set up. A second library must never set the MAC: WCBClient already sets it from
   the WCB device ID.
 
-### Blocker: one ESP-NOW receive callback
+### One ESP-NOW receive callback
 
 ESP-NOW takes one receive callback per device, and whoever registers last silently gets every
 packet. WCBClient 1.9.6 registers its own in `begin()` (`WCB_Client.cpp:168`) as a private static,
@@ -420,6 +420,11 @@ and it registers a send callback too. So coexisting with WCB needs one of:
 - **(c)** Interim, receive only: with WCB on, monitor through a promiscuous Wi-Fi callback,
   filtering ESP-NOW action frames for our magic, and leave the ESP-NOW callbacks to WCBClient.
   It's heavier and can't send, but it doesn't touch WCBClient.
+
+**Decided (Jessica, 2026-12-21): none of these for now.** A device on CAN doesn't run WCB, so the
+client library registers the ESP-NOW callbacks itself. This also keeps Amidala on its factory MAC
+(only WCBClient changes it), so its place in the boards' peer lists stays put. This replaces the
+earlier aim of coexisting with WCB on the same radio.
 
 ## PRs
 
@@ -435,7 +440,6 @@ and it registers a send callback too. So coexisting with WCB needs one of:
 
 ## Open
 
-- The ESP-NOW callback blocker above: (a), (b) or (c), and asking WCBClient's maintainer for (a).
 - **A monitor must be a peer.** Boards send FRAMES as unicasts to their configured peers, so a
   monitor that isn't in their peer lists hears only HELLOs, unless it sniffs promiscuously
   (option (c)). Amidala suggested gating traffic by network ID, plus a key or MAC tag in the
