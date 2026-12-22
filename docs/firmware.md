@@ -232,8 +232,8 @@ over WebSerial). Changes are staged: `save` writes them to flash and `reboot` ap
 
 | Setting | Default | Notes |
 |---|---|---|
-| `network_id` | none (the board doesn't use the air until set) | `u32`, hex. `set network_id new` picks a random one on the first board; copy it to the others. The web installer generates one per droid. |
-| `key` | none (the board doesn't use the air until set) | 128 bits, 32 hex digits. `set key new` makes a random one on the first board; copy it to the others with `set key <hex>`. `show` says only whether it is set; `key` prints it. The web installer generates one per droid with the network ID. |
+| `network_id` | none (the board doesn't use the air until set) | `u32`, 1–8 hex digits with or without `0x`, not 0 (clients use 0 for unset). `set network_id new` picks a random one on the first board; copy it to the others. The web installer generates one per droid. |
+| `key` | none (the board doesn't use the air until set) | 128 bits, 32 hex digits in either case, not all zero (clients use that for unset). `set key new` makes a random one on the first board; copy it to the others with `set key <hex>`. `show` says only whether it is set; `key` prints it. The web installer generates one per droid with the network ID. |
 | `channel` | 1 | 1–13. Must match every peer. Amidala's soft AP sets its channel (`wifichannel`, default 1, which WCB boards also use). |
 | `node_id` | none (the node stays off the bus until set) | 40–49 (PunderCAN `node_ids`); the console refuses anything else |
 | `bitrate` | 1000000 | 500000 also allowed, for buses that aren't PunderWorks. PunderCAN's TWAI timing, 80 % sample point. |
@@ -250,7 +250,7 @@ are unit-tested; the firmware only moves bytes.
 **Flash record.** 64 bytes, in two slots: the first two 4 KiB sectors of the `nvs` data partition
 (at 0x9000, in espflash's default table and in the OTA table to come). Each save goes to the slot
 not holding the newest record, with a sequence number one higher, so losing power mid-save keeps
-the previous settings. A blank, damaged or out-of-range record is ignored.
+the previous settings. A blank, damaged or out-of-range record (a zero network ID or key included) is ignored.
 
 | Offset | Field | Notes |
 |---|---|---|

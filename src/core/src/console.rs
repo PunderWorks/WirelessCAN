@@ -204,21 +204,21 @@ impl Console {
         let s = &mut self.staged;
         match key {
             "network_id" => {
-                s.network_id = Some(if value == "new" {
+                let id = if value == "new" {
                     ctx.random
                 } else {
-                    parse_hex_u32(value).ok_or(Msg("network_id is hex, like 0x1A2B3C4D, or new"))?
-                });
-                Ok(())
+                    parse_hex_u32(value).ok_or(Msg(NETWORK_ID_FORM))?
+                };
+                s.set_network_id(id).map_err(Msg::from)
             }
             "key" => {
-                s.key = Some(if value == "new" {
+                let key = if value == "new" {
                     ctx.random_key
                         .ok_or(Msg("no true random source; use set key <32 hex>"))?
                 } else {
-                    parse_key(value).ok_or(Msg("key is 32 hex digits, or new"))?
-                });
-                Ok(())
+                    parse_key(value).ok_or(Msg(KEY_FORM))?
+                };
+                s.set_key(key).map_err(Msg::from)
             }
             "channel" => s
                 .set_channel(
@@ -308,6 +308,9 @@ impl Console {
     }
 }
 
+const NETWORK_ID_FORM: &str = "network_id is 1 to 8 hex digits, not 0, like 0x1A2B3C4D, or new";
+const KEY_FORM: &str = "key is 32 hex digits, not all zero, or new";
+
 /// An error message for the console.
 #[derive(Clone, Copy, Debug)]
 struct Msg(&'static str);
@@ -324,6 +327,8 @@ impl From<SettingsError> for Msg {
             SettingsError::Channel => "channel is 1 to 13",
             SettingsError::NodeId => "node_id is 40 to 49, or none",
             SettingsError::BatchUs => "batch_us is 100 to 20000",
+            SettingsError::NetworkId => NETWORK_ID_FORM,
+            SettingsError::Key => KEY_FORM,
         })
     }
 }
@@ -569,6 +574,8 @@ mod tests {
             ("set network_id xyz", "hex"),
             ("set network_id 0x123456789", "hex"),
             ("set network_id 0x", "hex"),
+            ("set network_id 0", "not 0"),
+            ("set network_id 0x00000000", "not 0"),
             ("set channel 14", "1 to 13"),
             ("set channel x", "1 to 13"),
             ("set node_id 12", "40 to 49"),
@@ -612,6 +619,7 @@ mod tests {
             "0f1e2d3c4b5a69788796a5b4c3d2e1fg",
             "0f1e2d3c4b5a69788796a5b4c3d2e1é",
             "+f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            "00000000000000000000000000000000",
         ] {
             let out = run(&mut c, &format!("set key {bad}")).1;
             assert!(out.contains("32 hex digits"), "{bad}: {out}");

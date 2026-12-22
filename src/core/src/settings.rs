@@ -84,6 +84,10 @@ pub enum SettingsError {
     Channel,
     NodeId,
     BatchUs,
+    /// 0, which clients use for "unset".
+    NetworkId,
+    /// All zeros, which clients use for "unset".
+    Key,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +123,22 @@ impl Settings {
     /// The board can join the air: it has a network ID and a key.
     pub fn air_ready(&self) -> bool {
         self.network_id.is_some() && self.key.is_some()
+    }
+
+    pub fn set_network_id(&mut self, id: u32) -> Result<(), SettingsError> {
+        if id == 0 {
+            return Err(SettingsError::NetworkId);
+        }
+        self.network_id = Some(id);
+        Ok(())
+    }
+
+    pub fn set_key(&mut self, key: Key) -> Result<(), SettingsError> {
+        if key == [0; 16] {
+            return Err(SettingsError::Key);
+        }
+        self.key = Some(key);
+        Ok(())
     }
 
     pub fn set_channel(&mut self, channel: u8) -> Result<(), SettingsError> {
@@ -189,8 +209,6 @@ pub fn decode(r: &[u8; RECORD_LEN]) -> Option<(Settings, u32)> {
         return None;
     }
     let mut s = Settings {
-        network_id: (r[5] & 1 != 0).then(|| u32::from_le_bytes(r[8..12].try_into().unwrap())),
-        key: (r[5] & 4 != 0).then(|| r[24..40].try_into().unwrap()),
         bitrate: match r[16] {
             0 => Bitrate::M1,
             1 => Bitrate::K500,
@@ -199,6 +217,13 @@ pub fn decode(r: &[u8; RECORD_LEN]) -> Option<(Settings, u32)> {
         phy_rate: PhyRate::from_code(r[17])?,
         ..Settings::default()
     };
+    if r[5] & 1 != 0 {
+        s.set_network_id(u32::from_le_bytes(r[8..12].try_into().unwrap()))
+            .ok()?;
+    }
+    if r[5] & 4 != 0 {
+        s.set_key(r[24..40].try_into().unwrap()).ok()?;
+    }
     s.set_channel(r[6]).ok()?;
     s.set_node_id((r[5] & 2 != 0).then_some(r[7])).ok()?;
     s.set_batch_us(u32::from_le_bytes(r[20..24].try_into().unwrap()))
@@ -300,6 +325,13 @@ mod tests {
         assert_eq!(s.set_batch_us(99), Err(SettingsError::BatchUs));
         assert_eq!(s.set_batch_us(20_001), Err(SettingsError::BatchUs));
         assert_eq!(Bitrate::K500.bits_per_second(), 500_000);
+        assert_eq!(s.set_network_id(0), Err(SettingsError::NetworkId));
+        assert_eq!(s.set_key([0; 16]), Err(SettingsError::Key));
+        assert_eq!((s.network_id, s.key), (None, None));
+        s.set_network_id(1).unwrap();
+        s.set_key([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .unwrap();
+        assert!(s.air_ready());
     }
 
     #[test]
@@ -341,6 +373,13 @@ mod tests {
         assert_eq!(with(16, 2), None, "bit rate");
         assert_eq!(with(17, 99), None, "phy rate");
         assert_eq!(with(22, 0xFF), None, "batch window");
+        // A stored zero network ID or key is out of range too.
+        let mut zero = configured();
+        zero.network_id = Some(0);
+        assert_eq!(decode(&encode(&zero, 1)), None, "zero network ID");
+        let mut zero = configured();
+        zero.key = Some([0; 16]);
+        assert_eq!(decode(&encode(&zero, 1)), None, "zero key");
         // A key byte is anything.
         assert_eq!(with(24, 0xFF).unwrap().0.key.unwrap()[0], 0xFF);
         // The key flag off: no key, whatever the bytes say.
