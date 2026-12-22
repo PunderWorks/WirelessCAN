@@ -1,8 +1,9 @@
 //! Per-sender sequence tracking (docs/firmware.md, "Sequence rules"): finds lost and repeated
 //! packets, follows the sender's restarts, and refuses its retired boots.
 //!
-//! A sender numbers the unicasts it sends each receiver from 0 at boot, and 32 bits don't wrap, so
-//! tracking never resets within a boot: a packet from the current boot must be ahead of the last.
+//! A sender numbers the unicasts it sends each receiver in order, starting above every number it
+//! has used when it adds the receiver to its table, and 32 bits don't wrap, so tracking never resets
+//! within a boot: a packet from the current boot must be ahead of the last.
 
 /// How many of a sender's earlier boots are remembered and refused.
 pub const RETIRED: usize = 4;
