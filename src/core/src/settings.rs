@@ -7,7 +7,7 @@
 use pundercan::crc32::crc32;
 use pundercan::node_ids::{WIRELESS_MAX, WIRELESS_MIN};
 
-use crate::peers::{MAX_PEERS, Mac};
+use crate::protocol::Key;
 
 /// Wi-Fi channels a board may use (2.4 GHz, 1–13).
 pub const CHANNELS: core::ops::RangeInclusive<u8> = 1..=13;
@@ -84,21 +84,15 @@ pub enum SettingsError {
     Channel,
     NodeId,
     BatchUs,
-    PeerListFull,
-    PeerExists,
-    PeerUnknown,
-    /// Broadcast, multicast or all zero.
-    PeerNotUnicast,
-    /// The board's own MAC.
-    PeerIsSelf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
     /// Chosen at setup; the board stays off the air until it is set.
     pub network_id: Option<u32>,
-    peers: [Mac; MAX_PEERS],
-    peer_count: u8,
+    /// The network key, chosen at setup and the same on every member; the board stays off the air
+    /// until it is set.
+    pub key: Option<Key>,
     pub channel: u8,
     /// The board's DroneCAN node ID (40–49); its node stays off the bus until it is set.
     pub node_id: Option<u8>,
@@ -111,8 +105,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             network_id: None,
-            peers: [[0; 6]; MAX_PEERS],
-            peer_count: 0,
+            key: None,
             channel: 1,
             node_id: None,
             bitrate: Bitrate::M1,
@@ -122,18 +115,10 @@ impl Default for Settings {
     }
 }
 
-fn is_unicast(mac: &Mac) -> bool {
-    mac[0] & 1 == 0 && *mac != [0; 6]
-}
-
 impl Settings {
-    pub fn peers(&self) -> &[Mac] {
-        &self.peers[..self.peer_count as usize]
-    }
-
-    /// The board can join the air: it has a network ID and at least one peer.
+    /// The board can join the air: it has a network ID and a key.
     pub fn air_ready(&self) -> bool {
-        self.network_id.is_some() && self.peer_count > 0
+        self.network_id.is_some() && self.key.is_some()
     }
 
     pub fn set_channel(&mut self, channel: u8) -> Result<(), SettingsError> {
@@ -159,43 +144,6 @@ impl Settings {
         self.batch_us = us;
         Ok(())
     }
-
-    /// Adds a peer; `own` is this board's MAC, which can't be its own peer.
-    pub fn add_peer(&mut self, mac: Mac, own: &Mac) -> Result<(), SettingsError> {
-        if !is_unicast(&mac) {
-            return Err(SettingsError::PeerNotUnicast);
-        }
-        if mac == *own {
-            return Err(SettingsError::PeerIsSelf);
-        }
-        if self.peers().contains(&mac) {
-            return Err(SettingsError::PeerExists);
-        }
-        if self.peer_count as usize == MAX_PEERS {
-            return Err(SettingsError::PeerListFull);
-        }
-        self.peers[self.peer_count as usize] = mac;
-        self.peer_count += 1;
-        Ok(())
-    }
-
-    pub fn remove_peer(&mut self, mac: &Mac) -> Result<(), SettingsError> {
-        let i = self
-            .peers()
-            .iter()
-            .position(|p| p == mac)
-            .ok_or(SettingsError::PeerUnknown)?;
-        let n = self.peer_count as usize;
-        self.peers.copy_within(i + 1..n, i);
-        self.peer_count -= 1;
-        self.peers[n - 1] = [0; 6];
-        Ok(())
-    }
-
-    pub fn clear_peers(&mut self) {
-        self.peers = [[0; 6]; MAX_PEERS];
-        self.peer_count = 0;
-    }
 }
 
 // ── The flash record ────────────────────────────────────────────────────────
@@ -203,7 +151,7 @@ impl Settings {
 /// The record's size, a multiple of the flash's 4-byte write unit.
 pub const RECORD_LEN: usize = 64;
 const MAGIC: [u8; 4] = *b"WCFG";
-const LAYOUT: u8 = 1;
+const LAYOUT: u8 = 2;
 const CRC_AT: usize = RECORD_LEN - 4;
 
 /// Writes `settings` as a record with sequence number `seq`.
@@ -211,19 +159,20 @@ pub fn encode(settings: &Settings, seq: u32) -> [u8; RECORD_LEN] {
     let mut r = [0xFF; RECORD_LEN];
     r[0..4].copy_from_slice(&MAGIC);
     r[4] = LAYOUT;
-    r[5] = settings.network_id.is_some() as u8 | (settings.node_id.is_some() as u8) << 1;
+    r[5] = settings.network_id.is_some() as u8
+        | (settings.node_id.is_some() as u8) << 1
+        | (settings.key.is_some() as u8) << 2;
     r[6] = settings.channel;
     r[7] = settings.node_id.unwrap_or(0);
     r[8..12].copy_from_slice(&settings.network_id.unwrap_or(0).to_le_bytes());
     r[12..16].copy_from_slice(&seq.to_le_bytes());
     r[16] = settings.bitrate as u8;
     r[17] = settings.phy_rate.code();
-    r[18] = settings.peer_count;
+    r[18] = 0;
     r[19] = 0;
     r[20..24].copy_from_slice(&settings.batch_us.to_le_bytes());
-    for (i, mac) in settings.peers.iter().enumerate() {
-        r[24 + 6 * i..30 + 6 * i].copy_from_slice(mac);
-    }
+    r[24..40].copy_from_slice(&settings.key.unwrap_or([0; 16]));
+    r[40..CRC_AT].fill(0);
     let crc = crc32(&r[..CRC_AT]);
     r[CRC_AT..].copy_from_slice(&crc.to_le_bytes());
     r
@@ -241,6 +190,7 @@ pub fn decode(r: &[u8; RECORD_LEN]) -> Option<(Settings, u32)> {
     }
     let mut s = Settings {
         network_id: (r[5] & 1 != 0).then(|| u32::from_le_bytes(r[8..12].try_into().unwrap())),
+        key: (r[5] & 4 != 0).then(|| r[24..40].try_into().unwrap()),
         bitrate: match r[16] {
             0 => Bitrate::M1,
             1 => Bitrate::K500,
@@ -253,15 +203,6 @@ pub fn decode(r: &[u8; RECORD_LEN]) -> Option<(Settings, u32)> {
     s.set_node_id((r[5] & 2 != 0).then_some(r[7])).ok()?;
     s.set_batch_us(u32::from_le_bytes(r[20..24].try_into().unwrap()))
         .ok()?;
-    let count = r[18] as usize;
-    if count > MAX_PEERS {
-        return None;
-    }
-    for i in 0..count {
-        let mac: Mac = r[24 + 6 * i..30 + 6 * i].try_into().unwrap();
-        // Own-MAC checking happens when peers are added; here only the list's shape matters.
-        s.add_peer(mac, &[0; 6]).ok()?;
-    }
     let seq = u32::from_le_bytes(r[12..16].try_into().unwrap());
     Some((s, seq))
 }
@@ -313,13 +254,10 @@ pub fn load(slots: [&[u8; RECORD_LEN]; 2]) -> Loaded {
 mod tests {
     use super::*;
 
-    const OWN: Mac = [0x02, 0, 0, 0, 0, 0xAA];
-    const P1: Mac = [0x02, 0, 0, 0, 0, 1];
-    const P2: Mac = [0x02, 0, 0, 0, 0, 2];
-
     fn configured() -> Settings {
         let mut s = Settings {
             network_id: Some(0xDEAD_BEEF),
+            key: Some(*b"0123456789abcdef"),
             bitrate: Bitrate::K500,
             phy_rate: PhyRate::G24M,
             ..Settings::default()
@@ -327,8 +265,6 @@ mod tests {
         s.set_channel(6).unwrap();
         s.set_node_id(Some(42)).unwrap();
         s.set_batch_us(2500).unwrap();
-        s.add_peer(P1, &OWN).unwrap();
-        s.add_peer(P2, &OWN).unwrap();
         s
     }
 
@@ -340,6 +276,16 @@ mod tests {
         assert_eq!(s.bitrate.bits_per_second(), 1_000_000);
         assert_eq!(s.node_id, None);
         assert!(configured().air_ready());
+        let no_key = Settings {
+            key: None,
+            ..configured()
+        };
+        assert!(!no_key.air_ready());
+        let no_network = Settings {
+            network_id: None,
+            ..configured()
+        };
+        assert!(!no_network.air_ready());
     }
 
     #[test]
@@ -354,31 +300,6 @@ mod tests {
         assert_eq!(s.set_batch_us(99), Err(SettingsError::BatchUs));
         assert_eq!(s.set_batch_us(20_001), Err(SettingsError::BatchUs));
         assert_eq!(Bitrate::K500.bits_per_second(), 500_000);
-    }
-
-    #[test]
-    fn manages_the_peer_list() {
-        let mut s = Settings::default();
-        assert_eq!(
-            s.add_peer([0xFF; 6], &OWN),
-            Err(SettingsError::PeerNotUnicast)
-        );
-        assert_eq!(s.add_peer([0; 6], &OWN), Err(SettingsError::PeerNotUnicast));
-        assert_eq!(s.add_peer(OWN, &OWN), Err(SettingsError::PeerIsSelf));
-        for n in 1..=MAX_PEERS as u8 {
-            s.add_peer([0x02, 0, 0, 0, 0, n], &OWN).unwrap();
-        }
-        assert_eq!(
-            s.add_peer([0x02, 0, 0, 0, 1, 0], &OWN),
-            Err(SettingsError::PeerListFull)
-        );
-        assert_eq!(s.add_peer(P1, &OWN), Err(SettingsError::PeerExists));
-        s.remove_peer(&P2).unwrap();
-        assert_eq!(s.peers().len(), MAX_PEERS - 1);
-        assert_eq!(s.peers()[1], [0x02, 0, 0, 0, 0, 3], "order kept");
-        assert_eq!(s.remove_peer(&P2), Err(SettingsError::PeerUnknown));
-        s.clear_peers();
-        assert!(s.peers().is_empty());
     }
 
     #[test]
@@ -414,14 +335,16 @@ mod tests {
             decode(&r)
         };
         assert_eq!(with(0, b'X'), None, "magic");
-        assert_eq!(with(4, 2), None, "layout");
+        assert_eq!(with(4, 1), None, "layout 1, from before the key");
         assert_eq!(with(6, 0), None, "channel");
         assert_eq!(with(7, 9), None, "node ID");
         assert_eq!(with(16, 2), None, "bit rate");
         assert_eq!(with(17, 99), None, "phy rate");
-        assert_eq!(with(18, 7), None, "peer count");
         assert_eq!(with(22, 0xFF), None, "batch window");
-        assert_eq!(with(24, 0xFF), None, "multicast peer");
+        // A key byte is anything.
+        assert_eq!(with(24, 0xFF).unwrap().0.key.unwrap()[0], 0xFF);
+        // The key flag off: no key, whatever the bytes say.
+        assert_eq!(with(5, 3).unwrap().0.key, None);
     }
 
     #[test]

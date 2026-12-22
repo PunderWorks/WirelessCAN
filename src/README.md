@@ -22,20 +22,30 @@ level at build time.
 
 ## Setting up a droid's network
 
-The same port carries the setup console (type `help`). For each board, read its MAC with `mac`.
-Then, on every board:
+The same port carries the setup console (type `help`). The boards find each other: each droid
+needs only a network ID and a key, the same on every board. On the first board:
 
 ```
-set network_id new          # on the first board only; then copy its ID to the others:
+set network_id new          # a random ID
+set key new                 # a random 128-bit key
+key                         # prints the key, to copy to the other boards
+```
+
+Then, on every board (with the first board's values on the others):
+
+```
 set network_id 0x1A2B3C4D
+set key 0f1e2d3c4b5a69788796a5b4c3d2e1f0
 set channel 1               # Amidala's soft AP channel
 set node_id 40              # 40-49, a different one per board; the board's DroneCAN node
-peer add 02:xx:xx:xx:xx:xx  # every other board in the droid (and Amidala, once it joins)
 save
 reboot
 ```
 
-`stats` shows the link (frames each way, drops, echoes and every peer's state) and the node's
+Amidala takes the same network ID and key in its config. `show` says whether a key is set but
+never prints it; `key` does.
+
+`stats` shows the link (frames each way, drops, echoes and every peer found, with its state) and the node's
 state and health. On the bus, each board publishes NodeStatus and `punderworks.wireless.LinkStatus`
 once a second and answers GetNodeInfo. The settings and
 their checks are in [docs/firmware.md](../docs/firmware.md#network-setup-and-config).

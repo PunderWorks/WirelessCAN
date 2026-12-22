@@ -4,7 +4,7 @@
 use core::fmt::{self, Write};
 
 use esp_hal::Async;
-use esp_hal::rng::Rng;
+use esp_hal::rng::{Rng, Trng};
 use esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx;
 use esp_println::print;
 use wcan_core::console::{Action, Console, Context, LineBuffer, write_stats};
@@ -37,6 +37,7 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>, settings: Settings, ma
             let ctx = Context {
                 mac,
                 random: Rng::new().random(),
+                random_key: random_key(),
             };
             match console.run(line, &ctx, &mut Out) {
                 Action::None => {}
@@ -54,7 +55,7 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>, settings: Settings, ma
                     let now = now_us();
                     with_board(|b| {
                         if !b.on_the_air() {
-                            let _ = writeln!(Out, "off the air (set network_id and a peer)");
+                            let _ = writeln!(Out, "off the air (set network_id and key)");
                         }
                         let _ = write_stats(&mut Out, b, &wire, now);
                     });
@@ -62,4 +63,13 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>, settings: Settings, ma
             }
         }
     }
+}
+
+/// A key from the true random source (the radio, or the ADC source main keeps running while the
+/// board is off the air), if one is running.
+fn random_key() -> Option<[u8; 16]> {
+    let trng = Trng::try_new().ok()?;
+    let mut key = [0u8; 16];
+    trng.read(&mut key);
+    Some(key)
 }

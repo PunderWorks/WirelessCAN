@@ -182,13 +182,13 @@ mod tests {
     #[test]
     fn is_due_when_the_next_frame_would_not_fit() {
         let mut q = AirQueue::new(1_000_000);
-        for n in 0..17 {
+        for n in 0..16 {
             q.push(ext(24, n), 0);
         }
-        assert!(!q.is_due(0), "17 full frames leave room for one more");
-        q.push(ext(24, 17), 0);
+        assert!(!q.is_due(0), "16 full frames leave room for one more");
+        q.push(ext(24, 16), 0);
         assert!(q.is_due(0));
-        assert_eq!(take(&mut q).len(), 18);
+        assert_eq!(take(&mut q).len(), 17);
     }
 
     #[test]
@@ -217,7 +217,7 @@ mod tests {
         // More urgent: the highest-ID frame goes instead.
         q.push(ext(8, 0), 0);
         assert_eq!(q.dropped(), 2);
-        let all: Vec<Frame> = (0..4).flat_map(|_| take(&mut q)).collect();
+        let all: Vec<Frame> = (0..5).flat_map(|_| take(&mut q)).collect();
         assert_eq!(all.len(), CAPACITY);
         assert!(!all.contains(&ext(16, CAPACITY as u32 - 1)));
         assert_eq!(*all.last().unwrap(), ext(8, 0), "order kept");

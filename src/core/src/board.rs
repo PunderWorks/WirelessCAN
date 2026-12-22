@@ -210,11 +210,14 @@ mod tests {
 
     const PEER: Mac = [0x02, 0, 0, 0, 0, 2];
     const NET: u32 = 0xC0FF_EE00;
+    const KEY: [u8; 16] = [5; 16];
+    const BOOT: u32 = 7;
 
     fn config(network_id: u32) -> Config {
         Config {
             network_id,
-            boot_id: 7,
+            key: KEY,
+            boot_id: BOOT,
             node_id: 42,
             sw_version: (0, 2),
             batch_us: 1000,
@@ -233,12 +236,34 @@ mod tests {
         )
     }
 
+    /// A board with a node, which has heard an ANNOUNCE from each of `peers`.
     fn board(peers: &[Mac]) -> Board {
-        Board::new(
-            Gateway::new(config(NET), peers, 0).unwrap(),
-            Some(node()),
-            1,
-        )
+        let mut b = Board::new(Gateway::new(config(NET), 0), Some(node()), 1);
+        for mac in peers {
+            b.on_air_packet(mac, &announce(), -70, 0);
+        }
+        b
+    }
+
+    fn air_header(kind: crate::protocol::Kind, seq: u32) -> crate::protocol::Header {
+        crate::protocol::Header {
+            kind,
+            network_id: NET,
+            boot_id: 9,
+            seq,
+            time_us: 0,
+        }
+    }
+
+    fn announce() -> Vec<u8> {
+        use crate::protocol::{Announce, Kind, encode_announce};
+        let mut out = [0u8; MAX_PAYLOAD];
+        let a = Announce {
+            role: Role::AirNode,
+            node_id: 43,
+        };
+        let n = encode_announce(&air_header(Kind::Announce, 0), &a, &KEY, &mut out);
+        out[..n].to_vec()
     }
 
     fn drain_wire(b: &mut Board, now: u64) -> Vec<Frame> {
@@ -255,30 +280,18 @@ mod tests {
         Frame::data(f.id, true, f.data()).unwrap()
     }
 
-    fn from_air(frame: Frame, seq: u16) -> Vec<u8> {
-        use crate::protocol::{Header as AirHeader, Kind, encode_frames};
+    fn from_air(frame: Frame, seq: u32) -> Vec<u8> {
+        use crate::protocol::{Kind, encode_frames};
         let mut out = [0u8; MAX_PAYLOAD];
-        let h = AirHeader {
-            kind: Kind::Frames,
-            network_id: NET,
-            boot_id: 9,
-            seq,
-            time_us: 0,
-        };
-        let n = encode_frames(&h, &[frame], &mut out);
+        let h = air_header(Kind::Frames, seq);
+        let n = encode_frames(&h, &[frame], &KEY, BOOT, &mut out);
         out[..n].to_vec()
     }
 
-    fn hello(seq: u16) -> Vec<u8> {
-        use crate::protocol::{Header as AirHeader, Hello, Kind, encode_hello};
+    fn hello(seq: u32) -> Vec<u8> {
+        use crate::protocol::{Hello, Kind, encode_hello};
         let mut out = [0u8; MAX_PAYLOAD];
-        let h = AirHeader {
-            kind: Kind::Hello,
-            network_id: NET,
-            boot_id: 9,
-            seq,
-            time_us: 0,
-        };
+        let h = air_header(Kind::Hello, seq);
         let hello = Hello {
             role: Role::AirNode,
             node_id: 43,
@@ -286,7 +299,7 @@ mod tests {
             sw_version: (0, 2),
             max_payload: MAX_PAYLOAD as u16,
         };
-        let n = encode_hello(&h, &hello, &mut out);
+        let n = encode_hello(&h, &hello, &KEY, BOOT, &mut out);
         out[..n].to_vec()
     }
 
@@ -350,7 +363,7 @@ mod tests {
 
     #[test]
     fn an_echo_warns_for_a_while() {
-        let mut b = Board::new(Gateway::new(config(NET), &[PEER], 0).unwrap(), None, 1);
+        let mut b = Board::new(Gateway::new(config(NET), 0), None, 1);
         b.on_air_packet(&PEER, &hello(1), -40, 0);
         let f = Frame::data(0x1234, true, &[1]).unwrap();
         b.on_air_packet(&PEER, &from_air(f, 2), -40, 0);
@@ -373,7 +386,7 @@ mod tests {
 
     #[test]
     fn off_the_air_only_the_node_runs() {
-        let gw = Gateway::new(config(0), &[], 0).unwrap();
+        let gw = Gateway::new(config(0), 0);
         let mut b = Board::new(gw, Some(node()), 0);
         assert!(!b.on_the_air());
         b.on_wire_frame(Frame::data(0x1234, true, &[1]).unwrap(), 0);
@@ -399,7 +412,7 @@ mod tests {
             0,
         );
         let n = node().with_updater(u);
-        let mut b = Board::new(Gateway::new(config(NET), &[], 0).unwrap(), Some(n), 1);
+        let mut b = Board::new(Gateway::new(config(NET), 0), Some(n), 1);
         b.tick(LISTEN_US, false);
         drain_wire(&mut b, LISTEN_US);
         let req = BeginFirmwareUpdateRequest {
@@ -422,7 +435,7 @@ mod tests {
         assert_eq!((first.source, first.destination), (42, 10));
         b.flash_done(false, 2_000_000); // nothing out: no effect
 
-        let mut bare = Board::new(Gateway::new(config(NET), &[], 0).unwrap(), None, 1);
+        let mut bare = Board::new(Gateway::new(config(NET), 0), None, 1);
         assert_eq!(bare.poll_update(0, 0), None);
         bare.flash_done(true, 0);
     }
@@ -430,13 +443,13 @@ mod tests {
     #[test]
     fn link_status_reports_the_gateway() {
         let mut b = board(&[PEER]);
-        let l = b.link_status(0);
+        let l = b.link_status(500);
         assert_eq!(l.channel, 1);
         assert_eq!(l.peers.len(), 1);
         let p = l.peers.as_slice()[0];
         assert_eq!(
-            (p.node_id, p.role, p.last_heard_ms),
-            (0, LinkPeer::ROLE_GATEWAY, u16::MAX)
+            (p.node_id, p.role, p.rssi_dbm, p.packets_rx),
+            (43, LinkPeer::ROLE_AIR_NODE, -70, 0)
         );
 
         b.on_air_packet(
