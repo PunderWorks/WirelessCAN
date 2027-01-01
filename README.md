@@ -34,7 +34,7 @@ and the GPIO table are in [PCB/README.md](PCB/README.md).
 |---|---|
 | [`PCB/`](PCB/) | Hardware: the Stackup design (the electrical source of truth), the KiCad board, datasheets and production files |
 | [`docs/`](docs/) | Firmware design and wire protocol |
-| [`src/`](src/) | Firmware (Rust, not started yet) |
+| [`src/`](src/) | Firmware (Rust, ESP32-C3): `core/` holds the host-tested logic, `firmware/` the thin hardware adapters |
 | `manifest.kdl` | Pins the Stackup parts library by commit |
 
 ## Building the hardware
