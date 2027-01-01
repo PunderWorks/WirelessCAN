@@ -1,6 +1,11 @@
 # Wireless CAN
 
 <p align="center">
+  <img src="PCB/assets/WirelessCAN-v1-assembled-front.JPG" alt="Assembled WirelessCAN v1.0, front: the WAGO 5 V terminal with orange levers top left, the ESP32-C3 module top right with its antenna past the board edge, two white JST-XH CAN connectors bottom left, the BOOT button, and the USB-C port bottom right" width="49%">
+  <img src="PCB/assets/WirelessCAN-v1-assembled-rear.JPG" alt="Assembled WirelessCAN v1.0, back: the hand-soldered connector joints, the PunderWorks logo, a QR code and github.com/PunderWorks/WirelessCAN" width="49%">
+</p>
+
+<p align="center">
   <img src="PCB/assets/WirelessCAN-v1-front.png" alt="WirelessCAN v1.0, front: the WAGO 5 V terminal top left with + and - marked, the ESP32-C3 module top right with its antenna past the board edge, the CAN transceiver and two JST-XH CAN connectors along the bottom left, and the USB-C port and BOOT button bottom right" width="49%">
   <img src="PCB/assets/WirelessCAN-v1-rear.png" alt="WirelessCAN v1.0, back: the PunderWorks logo, a QR code and github.com/PunderWorks/WirelessCAN" width="49%">
 </p>
@@ -20,7 +25,7 @@ which bridges serial devices over ESP-NOW. This board does the same job for CAN.
 - **Power:** 5 V on a WAGO terminal, or USB-C, which is also how it is flashed
 - **Firmware:** Rust, in [`src/`](src/); design in [docs/firmware.md](docs/firmware.md)
 
-Status: circuit designed and board routed (two layers). Requirements, design decisions
+Status: v1.0 board (two layers) built and assembled. Requirements, design decisions
 and the GPIO table are in [PCB/README.md](PCB/README.md).
 
 ## Repository layout
